@@ -1,7 +1,8 @@
 // --- Yeni sekmede açılan profilde davet otomatik gönderilir ---
 // Üstteki alanda gerçek kartı sayfada olmayan bir kişinin "Bağlantı kur"una basınca profil yeni sekmede açılır.
 // Eklenti orada bağlantı kurar ve "Not olmadan gönder"e basar. SADECE o tıklamayla açılan sekmede çalışır:
-// tıklamada bir "pendingConnect" kaydı bırakılır (90 sn geçerli, tek kullanımlık), başka profillere dokunmaz.
+// tıklamada o profilin anahtarına ("pendingConnect:<profil yolu>", 90 sn geçerli, tek kullanımlık) bir kayıt bırakılır;
+// her profil sekmesi yalnız kendi anahtarını okur/tüketir: başka profilin bekleyen kaydı ezilmez ya da yanlış sekmede tüketilmez.
 // Kimlik = TAM normalize profil yolu: sorgu/parça/son eğik çizgi yok sayılır, ad-karşılaştırması/önek/alt-dizge
 // yedeği YOKTUR (aynı/örtüşen isimli başka kişi yanlışlıkla onaylanmasın diye). Adres hiç tutmazsa hiçbir şey yapılmaz.
 
@@ -17,19 +18,24 @@ function toast(text) {
 }
 
 async function autoProfile() {
-  const { pendingConnect: p } = await chrome.storage.local.get("pendingConnect");
-  if (!p || Date.now() - p.t > 90000) return;
+  const ownPath = profilePath(location.href); // bu sekmenin kendi profili: yalnız kendi anahtarına bakılır
+  if (!ownPath) return;
+  const ownKey = pendingKey(ownPath);
+  const { [ownKey]: p } = await chrome.storage.local.get(ownKey);
+  if (!p) { await sweepPending(); return; } // bu profile ait bekleyen iş yok: başka profile dokunma
+  if (Date.now() - p.t > PENDING_TTL) { await chrome.storage.local.remove(ownKey); await sweepPending(); return; } // süresi dolmuş: tüketme, temizle
   const want = profilePath(p.url); // beklenen profilin TAM yolu (yoksa/geçersizse hiç çalışma)
-  if (!want) return;
+  if (!want || want !== ownPath) return; // kendi anahtarındaki kayıt başka profili gösteriyorsa dokunma (tüketme de silme)
   const onTarget = () => profilePath(location.href) === want; // SPA'da adres her beklemede yeniden denetlenir
   if (!onTarget()) return; // bu sekme o kişi değil: başka profile elle geçildiyse/yanlış açıldıysa dokunma
-  await chrome.storage.local.remove("pendingConnect"); // tek kullanımlık
+  await chrome.storage.local.remove(ownKey); // tek kullanımlık: yalnız kendi kaydım silinir
+  await sweepPending(); // süresi dolmuş eski kayıtları temizle (taze başka işlere dokunmaz)
   toast("Otomatik Bağlan: davet gönderiliyor…");
 
   // Sonucu bildir (ana sekme bekliyor). Eklentinin açtığı sekme ise kendisi kapatılır.
   const report = async (good, text, extra = {}) => {
     toast(text);
-    await chrome.storage.local.set({ connectResult: { url: "https://www.linkedin.com" + want, ok: good, t: Date.now(), ...extra } });
+    await chrome.storage.local.set({ [resultKey(want)]: { url: "https://www.linkedin.com" + want, ok: good, t: Date.now(), ...(p.run ? { run: p.run } : {}), ...extra } });
     if (p.auto) setTimeout(() => chrome.runtime.sendMessage({ type: "closeTab" }).catch(() => {}), good ? 700 : 1500);
     else if (good) setTimeout(() => window.close(), 1500); // elle tıklanıp açılan sekme: izin yoksa tarayıcı kapatmaz, zararsız
   };

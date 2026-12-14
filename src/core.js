@@ -32,6 +32,34 @@ const profilePath = (u) => {
 const canonicalProfileUrl = (u) => { const p = profilePath(u); return p ? "https://www.linkedin.com" + p : null; };
 const sameProfile = (a, b) => { const x = profilePath(a); return !!x && x === profilePath(b); };
 
+// Bekleyen profil işi/sonucu profil yoluna bağlı anahtarda tutulur: her sekme yalnız kendi profilinin
+// kaydını yazar/okur/siler; başka profilin (ya da elle açılan sekmenin) kaydı ezilmez, yanlış sekmede tüketilmez.
+const PENDING_TTL = 90000;
+const pendingKey = (u) => { const p = profilePath(u); return p ? "pendingConnect:" + p : null; };
+const resultKey = (u) => { const p = profilePath(u); return p ? "connectResult:" + p : null; };
+const isPendingKey = (k) => /^(pendingConnect|connectResult):/.test(k);
+// Süresi dolmuş bekleyen iş/sonuç kayıtlarını temizle; taze kayıtlara ve anahtar dışı veriye dokunma.
+// Kaldırma öncesi aynı t ile hâlâ eskiyse silinir: arada tazelenen kayıt (aynı profil yeniden yazıldıysa) silinmez.
+async function sweepPending() {
+  try {
+    const now = Date.now();
+    let vals;
+    if (chrome.storage.local.getKeys) {
+      const ks = (await chrome.storage.local.getKeys()).filter(isPendingKey);
+      if (!ks.length) return;
+      vals = await chrome.storage.local.get(ks);
+    } else {
+      vals = Object.fromEntries(Object.entries((await chrome.storage.local.get(null)) || {}).filter(([k]) => isPendingKey(k)));
+      if (!Object.keys(vals).length) return;
+    }
+    const dead = Object.entries(vals).filter(([, v]) => !v || now - v.t > PENDING_TTL);
+    if (!dead.length) return;
+    const cur = await chrome.storage.local.get(dead.map(([k]) => k));
+    const kill = dead.filter(([k, v]) => { const c = cur[k]; return !c || (c.t === v?.t && now - c.t > PENDING_TTL); }).map(([k]) => k);
+    if (kill.length) await chrome.storage.local.remove(kill);
+  } catch { /* temizlik kritik değil */ }
+}
+
 // Bağlan butonundan yukarı çık: tek butonlu ve "ortak" metni içeren ilk ata = kart
 function cardOf(btn) {
   for (let el = btn.parentElement; el; el = el.parentElement) {

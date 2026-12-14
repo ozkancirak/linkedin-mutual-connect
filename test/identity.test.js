@@ -77,7 +77,7 @@ const load = (...cards) => {
       remove: async (k) => { delete store[k]; },
     } },
     runtime: { sendMessage: async (msg) => {
-      if (msg.type === "openProfile") { opened.push(msg.url); store.connectResult = { url: msg.url, ok: true, t: Date.now() }; return { tabId: 7 }; }
+      if (msg.type === "openProfile") { opened.push(msg.url); store["connectResult:" + new URL(msg.url).pathname] = { url: msg.url, ok: true, t: Date.now() }; return { tabId: 7 }; }
       return true;
     } },
   };
@@ -221,8 +221,8 @@ test("viaProfile (gerçek yedek akış): yalnız sahip profilini açar; ortak/be
   assert.equal(url, HEDEF);
   assert.equal(await api.viaProfile({ url, src: c.b, clone: c.el }, 1), true);
   assert.deepEqual(api._opened, [HEDEF]);
-  assert.equal(api._store.pendingConnect.url, HEDEF);
-  assert.notEqual(api._store.pendingConnect.url, MUTUAL);
+  assert.equal(api._store["pendingConnect:/in/ali-yilmaz"].url, HEDEF);
+  assert.notEqual(api._store["pendingConnect:/in/ali-yilmaz"].url, MUTUAL);
 
   // Zehirli kayıt: adres ortak bağlantıyı gösteriyor ama kopyanın sahibi başka kişi
   assert.equal(await api.viaProfile({ url: MUTUAL, src: c.b, clone: c.el }, 1), false);
@@ -233,7 +233,7 @@ test("viaProfile (gerçek yedek akış): yalnız sahip profilini açar; ortak/be
   const api2 = load(amb);
   assert.equal(await api2.viaProfile({ url: HEDEF, src: amb.b, clone: amb.el }, 1), false);
   assert.deepEqual(api2._opened, []);
-  assert.equal(api2._store.pendingConnect, undefined);
+  assert.equal(api2._store["pendingConnect:/in/ali-yilmaz"], undefined);
 });
 
 test("kopya tıklaması gerçek sahibinin düğmesini seçer; belirsiz/zehirli kopya kaydı hiç oluşmaz", async () => {
@@ -277,5 +277,5 @@ test("kopya tıklamasında gerçek kart sayfada yoksa doğru sahip adresi açıl
   assert.equal(api.marks.length, 1);
   await cloneCard.b._listeners.click({ preventDefault() {}, stopImmediatePropagation() {} });
   assert.deepEqual(api._windowOpened, [HEDEF]);
-  assert.equal(api._store.pendingConnect.url, HEDEF);
+  assert.equal(api._store["pendingConnect:/in/ali-yilmaz"].url, HEDEF);
 });

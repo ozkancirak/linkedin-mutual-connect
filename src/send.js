@@ -158,7 +158,7 @@ async function markDone(m) {
 }
 
 // Bir kişiyi profil sekmesinde gönderir: arka plan sekmeyi açar, sekmedeki eklenti Bağlantı kur + "Not olmadan gönder"i
-// yapar ve sonucu "connectResult" olarak yazar. Burada o sonuç beklenir, bitince sekme kapatılır.
+// yapar ve sonucu "connectResult:<profil yolu>" olarak yazar. Burada o sonuç beklenir, bitince sekme kapatılır.
 async function viaProfile(m, id) {
   if (!m || m.sent || m.uncertain || m.preexisting) return false; // belirsiz/önceden bekleyen gönderim yeniden denenmez
   const url = canonicalProfileUrl(m.url); // TAM profil adresi değilse sekme açılmaz (ad/konum yedeği yok)
@@ -171,11 +171,13 @@ async function viaProfile(m, id) {
   const t0 = Date.now();
   const token = `${t0}-${id}-${Math.random().toString(36).slice(2)}`; // bu işin kimliği: Durdur cancelledRun'a bunu yazar
   profileToken = token;
-  const clearPending = async () => { // yalnız hâlâ bizim işimizse sil: yeni turun kaydına dokunma
-    const { pendingConnect: cur } = await chrome.storage.local.get("pendingConnect");
-    if (cur?.t === t0 && cur?.run === token) await chrome.storage.local.remove("pendingConnect");
+  const pKey = pendingKey(url), rKey = resultKey(url); // bu profilin kendi anahtarları: diğer bekleyen işler ezilmez/tüketilmez
+  const clearPending = async () => { // yalnız hâlâ bizim işimizse sil: yeni turun kaydına (ve başka profile) dokunma
+    const cur = (await chrome.storage.local.get(pKey))[pKey];
+    if (cur?.t === t0 && cur?.run === token) await chrome.storage.local.remove(pKey);
   };
-  await chrome.storage.local.set({ pendingConnect: { url, t: t0, auto: true, run: token } });
+  await chrome.storage.local.set({ [pKey]: { url, t: t0, auto: true, run: token } });
+  await sweepPending(); // süresi dolmuş eski kayıtları temizle (kendi taze kaydına dokunmaz)
   if (!alive(id)) { await clearPending(); return false; } // kayıt yazılırken Durdur: sekme açma
   const res = await chrome.runtime.sendMessage({ type: "openProfile", url }).catch(() => null);
   if (!res) { console.warn("[Otomatik Bağlan] sekme açılamadı: eklentiyi chrome://extensions sayfasında yeniden yükle"); await clearPending(); return false; }
@@ -187,8 +189,8 @@ async function viaProfile(m, id) {
   let ok = false, result = null;
   for (let i = 0; i < 160 && alive(id); i++) { // en çok ~40 sn
     await sleep(250);
-    const { connectResult: r } = await chrome.storage.local.get("connectResult");
-    if (r && sameProfile(r.url, url) && r.t >= t0) { result = r; ok = r.ok; break; }
+    const { [rKey]: r } = await chrome.storage.local.get(rKey); // yalnız bu profilin sonucu; run varsa bu işin sonucu olmalı
+    if (r && sameProfile(r.url, url) && r.t >= t0 && (!r.run || r.run === token)) { result = r; ok = r.ok; break; }
   }
   if (result?.cancelled) { /* Durdur profil sekmesinde görüldü: davet gönderilmedi, kişi belirsiz işaretlenmez */ }
   else if (result?.preexisting) { m.preexisting = true; m.why = result.why || "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı"; }

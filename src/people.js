@@ -188,9 +188,11 @@ function wire(entry) {
     } else {
       const url = canonicalProfileUrl(entry.url); // adres TAM profil değilse hiçbir şey yapma (ad yedeği yok)
       if (!url) { entry.busy = false; return; }
-      chrome.storage.local.set({ pendingConnect: { url, t: Date.now() } });
+      const pk = pendingKey(url); // yalnız bu profilin anahtarı: başka profilin bekleyen kaydı ezilmez
+      chrome.storage.local.set({ [pk]: { url, t: Date.now() } });
       window.open(url, "_blank");
       entry.busy = false;
+      sweepPending(); // süresi dolmuş eski kayıtları fırsatçı temizle
     }
   }, true);
 }

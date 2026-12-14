@@ -96,7 +96,7 @@ const load = (...els) => {
       remove: async (k) => { delete store[k]; },
     } },
     runtime: { sendMessage: async (msg) => {
-      if (msg.type === "openProfile") { opened.push(msg.url); store.connectResult = { url: msg.url, ...resultToReport, t: Date.now() }; return { tabId: 7 }; }
+      if (msg.type === "openProfile") { opened.push(msg.url); store["connectResult:" + new URL(msg.url).pathname] = { url: msg.url, ...resultToReport, t: Date.now() }; return { tabId: 7 }; }
       return true;
     } },
   };
@@ -387,7 +387,7 @@ test("manuel kopya günlük limit doluyken profil sekmesi de açmaz", async () =
   const env = limitEnv({ cap: 2, seedSent: todaySeed(2), withDoc: false }); // gerçek kart sayfada yok: yol profil sekmesi olurdu
   await env.handler(evt);
   assert.deepEqual(env._opened, []); // window.open çağrılmadı
-  assert.equal(env._store.pendingConnect, undefined); // pendingConnect de yazılmadı
+  assert.equal(Object.keys(env._store).some((k) => k.startsWith("pendingConnect:")), false); // pending kaydı da yazılmadı
   assert.equal(env.doc.b.clicked, 0);
   assert.equal(env._store.sent.length, 2);
   assert.match(env.entry.why, /Günlük limite ulaşıldı/);
@@ -397,7 +397,7 @@ test("manuel kopya haftalık limit doluyken profil sekmesi de açmaz", async () 
   const env = limitEnv({ cap: 15, seedSent: [...oldSeed(99), ...todaySeed(1)], withDoc: false });
   await env.handler(evt);
   assert.deepEqual(env._opened, []);
-  assert.equal(env._store.pendingConnect, undefined);
+  assert.equal(Object.keys(env._store).some((k) => k.startsWith("pendingConnect:")), false);
   assert.equal(env._store.sent.length, 100);
   assert.match(env.entry.why, /Haftalık limite ulaşıldı/);
 });
@@ -417,7 +417,7 @@ test("manuel kopya iki limitin de altındayken profil sekmesi açar", async () =
   const env = limitEnv({ cap: 15, seedSent: todaySeed(1), withDoc: false });
   await env.handler(evt);
   assert.deepEqual(env._opened, [HEDEF]);
-  assert.equal(env._store.pendingConnect.url, HEDEF);
+  assert.equal(env._store["pendingConnect:/in/ali-yilmaz"].url, HEDEF);
   assert.equal(env.doc.b.clicked, 0);
   assert.equal(env._store.sent.length, 1); // sekme açılınca sayı artmaz; gönderim profil sekmesinde sayılır
   assert.equal(env.entry.busy, false);

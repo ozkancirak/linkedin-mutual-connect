@@ -57,6 +57,9 @@ class El {
 
 const HEDEF = "https://www.linkedin.com/in/ali-yilmaz";
 const BASKA = "https://www.linkedin.com/in/ali-yilmaz-baska-9";
+const PKEY = "pendingConnect:/in/ali-yilmaz";
+const RKEY = "connectResult:/in/ali-yilmaz";
+const pkeyOf = (u) => "pendingConnect:" + new URL(u).pathname.toLowerCase();
 
 // Profil sayfası: üst kart (section, h1+eylemler) ve aynı ortak sarmalayıcı div altında öneri bölümü (section)
 const scene = ({ headerConnect = true, rec = false } = {}) => {
@@ -96,7 +99,8 @@ const loadProfile = (sc, { href = HEDEF, pending } = {}) => {
       return [...new Set(out)];
     },
   };
-  const store = { pendingConnect: pending, sent: [], people: { [HEDEF]: { n: 3, t: Date.now(), sent: false } } };
+  const store = { sent: [], people: { [HEDEF]: { n: 3, t: Date.now(), sent: false } } };
+  if (pending) store[pkeyOf(pending.url)] = pending;
   const chrome = {
     storage: {
       local: {
@@ -132,9 +136,9 @@ test("autoProfile başarı: üst kart Bağlan + notsuz gönder, öneri düğmesi
   assert.equal(sc.connectBtn.clicked, 1);
   assert.equal(sc.recBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 1);
-  assert.equal(store.pendingConnect, undefined); // tek kullanımlık kayıt tüketildi
-  assert.deepEqual(store.connectResult.url, HEDEF);
-  assert.equal(store.connectResult.ok, true);
+  assert.equal(store[PKEY], undefined); // tek kullanımlık kayıt tüketildi
+  assert.deepEqual(store[RKEY].url, HEDEF);
+  assert.equal(store[RKEY].ok, true);
   assert.equal(store.people[HEDEF].sent, true);
   assert.equal(store.sent.length, 1);
 });
@@ -149,8 +153,8 @@ test("aynı isimli yanlış adreste hiçbir şey tıklanmaz (ad eşleşmesi yede
   assert.equal(sc.connectBtn.clicked, 0);
   assert.equal(sc.recBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult, undefined);
-  assert.equal(store.pendingConnect.url, HEDEF); // yanlış sekme kaydı tüketmez
+  assert.equal(store[RKEY], undefined);
+  assert.equal(store[PKEY].url, HEDEF); // yanlış sekme kaydı tüketmez
 });
 
 test("onay beklerken SPA geçişi: yeni sayfanın 'beklemede' yazısı başarı sayılmaz, ek tıklama yok", async () => {
@@ -167,7 +171,7 @@ test("onay beklerken SPA geçişi: yeni sayfanın 'beklemede' yazısı başarı 
   assert.equal(sc.connectBtn.clicked, 1); // yalnızca geçişten önceki ilk deneme
   assert.equal(sc.recBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.ok, false);
+  assert.equal(store[RKEY].ok, false);
   assert.equal(store.people[HEDEF].sent, false);
   assert.equal(store.sent.length, 0);
 });
@@ -179,7 +183,7 @@ test("başlık kartında Bağlan yoksa yakındaki öneri düğmesi tıklanmaz", 
   assert.equal(sc.msgBtn.clicked, 0);
   assert.equal(sc.recBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.ok, false);
+  assert.equal(store[RKEY].ok, false);
   assert.equal(store.people[HEDEF].sent, false);
 });
 
@@ -194,10 +198,10 @@ test("autoProfile doğrulanamadı: notsuz gönder tıklansa da üst kart Bekleme
   assert.equal(sc.connectBtn.clicked, 1); // tek Bağlan tıklaması, yeniden deneme yok
   assert.equal(sc.sendBtn.clicked, 1); // tek gönder tıklaması
   assert.equal(sc.recBtn.clicked, 0);
-  assert.equal(store.connectResult.ok, false);
-  assert.equal(store.connectResult.uncertain, true);
-  assert.match(store.connectResult.why, /doğrulanamadı/);
-  assert.match(store.connectResult.why, /yeniden denenmedi/);
+  assert.equal(store[RKEY].ok, false);
+  assert.equal(store[RKEY].uncertain, true);
+  assert.match(store[RKEY].why, /doğrulanamadı/);
+  assert.match(store[RKEY].why, /yeniden denenmedi/);
   assert.equal(store.people[HEDEF].sent, false);
   assert.equal(store.sent.length, 0); // sayaç artırılmadı
 });
@@ -209,8 +213,8 @@ test("autoProfile önceden bekleyen davet yeni gönderim sayılmaz (tıklama yok
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.ok, false);
-  assert.equal(store.connectResult.preexisting, true);
+  assert.equal(store[RKEY].ok, false);
+  assert.equal(store[RKEY].preexisting, true);
   assert.equal(store.people[HEDEF].sent, false);
   assert.equal(store.sent.length, 0);
 });
@@ -225,7 +229,7 @@ test("autoProfile ilgisiz öneri kartındaki Beklemede ne onay ne önceden-var s
   assert.equal(sc.connectBtn.clicked, 1);
   assert.equal(sc.recBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 1);
-  assert.equal(store.connectResult.ok, true);
+  assert.equal(store[RKEY].ok, true);
   assert.equal(store.people[HEDEF].sent, true);
   assert.equal(store.sent.length, 1);
 });
@@ -239,8 +243,8 @@ test("autoProfile ilgisiz Beklemede varken hedef doğrulanmazsa belirsizdir, say
   assert.equal(sc.connectBtn.clicked, 1); // tek tıklama, çoğaltma yok
   assert.equal(sc.recBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.ok, false);
-  assert.equal(store.connectResult.uncertain, true);
+  assert.equal(store[RKEY].ok, false);
+  assert.equal(store[RKEY].uncertain, true);
   assert.equal(store.people[HEDEF].sent, false);
   assert.equal(store.sent.length, 0);
 });
@@ -252,7 +256,7 @@ test("autoProfile penceresiz doğrudan Beklemede geçişi onaydır (tek tıklama
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 1);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.ok, true);
+  assert.equal(store[RKEY].ok, true);
   assert.equal(store.people[HEDEF].sent, true);
   assert.equal(store.sent.length, 1);
 });

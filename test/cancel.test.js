@@ -11,6 +11,8 @@ const vm = require("node:vm");
 
 const load2 = (name) => fs.readFileSync(path.join(__dirname, "..", "src", name), "utf8");
 const HEDEF = "https://www.linkedin.com/in/ali-yilmaz";
+const PKEY = "pendingConnect:/in/ali-yilmaz";
+const RKEY = "connectResult:/in/ali-yilmaz";
 const LIMIT_RE = /invitation limit|weekly invitation|davet (sınırı|limiti)|haftalık davet/i;
 
 // ---------- A) sendOne: sahte sleep ile deterministik durdurma anları ----------
@@ -135,7 +137,7 @@ const loadViaProfile = ({ onPendingSet, on250, onOpen } = {}) => {
     storage: {
       local: {
         get: async (k) => (Array.isArray(k) ? Object.fromEntries(k.map((x) => [x, store[x]])) : { [k]: store[k] }),
-        set: async (o) => { Object.assign(store, o); if (o.pendingConnect) onPendingSet?.(flags); },
+        set: async (o) => { Object.assign(store, o); if (Object.keys(o).some((k) => k.startsWith("pendingConnect:"))) onPendingSet?.(flags); },
         remove: async (k) => { delete store[k]; },
       },
     },
@@ -168,7 +170,7 @@ test("viaProfile: kayıt yazılırken Durdur -> sekme hiç açılmaz, kişi beli
   assert.equal(await viaProfile(m, 1), false);
   assert.equal(messages.filter((x) => x.type === "openProfile").length, 0);
   assert.equal(m.uncertain, undefined);
-  assert.equal(store.pendingConnect, undefined);
+  assert.equal(store[PKEY], undefined);
 });
 
 test("viaProfile: sonuç beklerken Durdur -> belirsiz işaretlenmez, sekme kapatılır", async () => {
@@ -184,7 +186,7 @@ test("viaProfile: sonuç beklerken Durdur -> belirsiz işaretlenmez, sekme kapat
 
 test("viaProfile: onaylı profil sonucu Durdur'a rağmen korunur (ok döner)", async () => {
   const { viaProfile } = loadViaProfile({
-    onOpen: (store) => { store.connectResult = { url: HEDEF, ok: true, t: Date.now() }; },
+    onOpen: (store) => { store[RKEY] = { url: HEDEF, ok: true, t: Date.now() }; },
   });
   const m = profMark();
   assert.equal(await viaProfile(m, 1), true);
@@ -270,7 +272,8 @@ const loadAuto = (sc, { pending, cancelledRun } = {}) => {
       return [...new Set(out)];
     },
   };
-  const store = { pendingConnect: pending, cancelledRun, sent: [], people: { [HEDEF]: { n: 3, t: Date.now(), sent: false } } };
+  const store = { cancelledRun, sent: [], people: { [HEDEF]: { n: 3, t: Date.now(), sent: false } } };
+  if (pending) store["pendingConnect:" + new URL(pending.url).pathname.toLowerCase()] = pending;
   const chrome = {
     storage: {
       local: {
@@ -310,8 +313,8 @@ test("autoProfile: sekme yüklenirken Durdurulmuş iş -> hiç tıklama yok, son
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 0);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.cancelled, true);
-  assert.equal(store.connectResult.ok, false);
+  assert.equal(store[RKEY].cancelled, true);
+  assert.equal(store[RKEY].ok, false);
   assert.equal(store.sent.length, 0);
 });
 
@@ -325,8 +328,8 @@ test("autoProfile: Bağlan sonrası, pencere onayı öncesi Durdur -> gönder'e 
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 1);
   assert.equal(sc.sendBtn.clicked, 0);
-  assert.equal(store.connectResult.cancelled, true);
-  assert.equal(store.connectResult.ok, false);
+  assert.equal(store[RKEY].cancelled, true);
+  assert.equal(store[RKEY].ok, false);
   assert.equal(store.people[HEDEF].sent, false);
   assert.equal(store.sent.length, 0);
 });
@@ -341,7 +344,7 @@ test("hızlı yeniden başlatma (profil): eski iptal token'ı yeni turun işini 
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 1);
   assert.equal(sc.sendBtn.clicked, 1);
-  assert.equal(store.connectResult.ok, true);
+  assert.equal(store[RKEY].ok, true);
   assert.equal(store.sent.length, 1);
 });
 
@@ -355,6 +358,6 @@ test("elle açılan profil işi Durdur token'ından etkilenmez (run yok)", async
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 1);
   assert.equal(sc.sendBtn.clicked, 1);
-  assert.equal(store.connectResult.ok, true);
+  assert.equal(store[RKEY].ok, true);
   assert.equal(store.sent.length, 1);
 });
