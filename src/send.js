@@ -130,8 +130,34 @@ async function sendOne(b, wait = 2000, isAlive = null) {
   return uncertainResult(true);
 }
 
+// Davet başarısızlığını kopya kartında kalıcı göster: düz metin (güvenli) + role="status" (erişilebilir).
+// Düğme yazısı çağıran tarafta kalır ("Limit doldu"/"Doğrulanamadı"/"Beklemede"); burası hata nedenidir.
+function showInviteFailure(m, result) {
+  const reason = typeof result === "string" ? result : result?.stop?.msg || result?.why;
+  if (!reason || !m?.clone || m.sent || result?.cancelled) return; // gönderildi sayılan/iptal edilen karta hata yazılmaz
+  if (!m.feedback) {
+    m.feedback = document.createElement("p");
+    m.feedback.setAttribute("role", "status");
+    m.feedback.style.cssText = "margin:4px 8px 8px;color:#8a161a;font-size:12px;line-height:1.4;overflow-wrap:anywhere";
+    m.clone.style.flexDirection = "column"; // sarıcı satır yönlü: neden metni kartın altında dursun
+    m.clone.append(m.feedback);
+  }
+  m.feedback.textContent = reason;
+  m.feedback.hidden = false;
+  m.clone.style.boxShadow = "0 0 0 3px #cc1016";
+}
+
+// Önceki hata metnini kaldır (başarıda ya da yeni denemede): kart eski durumuna döner.
+function clearInviteFailure(m) {
+  if (!m?.feedback) return;
+  m.feedback.remove();
+  m.feedback = undefined;
+  if (m.clone) m.clone.style.flexDirection = "";
+}
+
 // Kopyadaki kişiyi "Gönderildi" göster: çerçeveyi kaldır, soluklaştır, düğmeyi kilitle
 function markClone(m) {
+  clearInviteFailure(m);
   m.clone.style.boxShadow = "";
   m.clone.style.opacity = ".55";
   const cb = [...m.clone.querySelectorAll("button")].find((x) => isConnect(x));
@@ -179,6 +205,7 @@ async function viaProfile(m, id) {
   await chrome.storage.local.set({ [pKey]: { url, t: t0, auto: true, run: token } });
   await sweepPending(); // süresi dolmuş eski kayıtları temizle (kendi taze kaydına dokunmaz)
   if (!alive(id)) { await clearPending(); return false; } // kayıt yazılırken Durdur: sekme açma
+  clearInviteFailure(m); // yeni deneme: önceki hata metni temizlenir (sonuç başarısızsa yenisi yazılır)
   const res = await chrome.runtime.sendMessage({ type: "openProfile", url }).catch(() => null);
   if (!res) { console.warn("[Otomatik Bağlan] sekme açılamadı: eklentiyi chrome://extensions sayfasında yeniden yükle"); await clearPending(); return false; }
   if (!alive(id)) { // sekme açılırken Durdur: bekleme sonucunu belirsiz sayma, sekmeyi kapat
@@ -221,8 +248,9 @@ async function run() {
 
   // Bir kişiyi dener. "" = gitti, "LIMIT" = LinkedIn limit uyarısı verdi, başka yazı = gitmedi (sebep)
   const attempt = async (m, retry) => {
+    clearInviteFailure(m); // yeni deneme: önceki hata metni temizlenir (başarısızsa yenisi gösterilir)
     const b = liveBtnFor(m); // saklı düğme ancak kartı hâlâ TAM bu kişiyi gösteriyorsa; yoksa TAM adresle taze arama
-    if (!b) return "kart sayfada bulunamadı"; // kayıttan geri gelmiş/ adresi belirsiz, bu sayfada güvenle tıklanamaz
+    if (!b) { showInviteFailure(m, "Kart sayfada bulunamadı"); return "kart sayfada bulunamadı"; } // kayıttan geri gelmiş/adresi belirsiz, bu sayfada güvenle tıklanamaz
     if (!scanning) m.clone.scrollIntoView({ block: "nearest", behavior: "smooth" }); // tarama sürerken sayfayı oynatma
     m.clone.style.boxShadow = "0 0 0 3px #057642"; // şu an gönderilen
     if (retry) b.scrollIntoView({ block: "center", behavior: "instant" }); // 2. tur: kartı görünür yapıp yavaşça dene
@@ -231,9 +259,10 @@ async function run() {
     if (!r.ok) {
       m.clone.style.boxShadow = "0 0 0 3px #cc1016"; // kırmızı: gitmedi/doğrulanamadı
       console.warn("[Otomatik Bağlan] gitmedi:", { kişi: m.url, sebep: r.why || "buton tepki vermedi", durum: r.preexisting ? "önceden beklemede" : r.uncertain ? "doğrulanamadı" : undefined, buton: b.outerHTML?.slice(0, 220), gizli: !isVisible(b), pasif: !!(b.disabled || b.getAttribute("aria-disabled")), denemeTuru: retry ? 2 : 1, pencere: dialogInfo() });
-      if (r.limit || LIMIT.test(r.why)) return "LIMIT";
-      if (r.preexisting) { m.preexisting = true; m.why = r.why; markClonePending(m); return r.why; }
-      if (r.uncertain) { m.uncertain = true; m.why = r.why; closePopups(); return r.why; }
+      if (r.limit || LIMIT.test(r.why)) { showInviteFailure(m, r.why || "LinkedIn davet limitine ulaştı"); return "LIMIT"; }
+      if (r.preexisting) { m.preexisting = true; m.why = r.why; showInviteFailure(m, r); markClonePending(m); return r.why; } // önce neden, sonra "Beklemede" hâli (çerçeve/soluklaştırma temizlenir)
+      if (r.uncertain) { m.uncertain = true; m.why = r.why; showInviteFailure(m, r); closePopups(); return r.why; }
+      showInviteFailure(m, r.why || "buton tepki vermedi");
       closePopups();
       return r.why || "buton tepki vermedi";
     }
@@ -296,8 +325,8 @@ async function run() {
         markClone(f[0]);
         await refresh();
         pop();
-      } else if (f[0].uncertain || f[0].preexisting) f[1] = f[0].why || f[1];
-      else f[1] = "profil sekmesinde de gitmedi";
+      } else if (f[0].uncertain || f[0].preexisting) { f[1] = f[0].why || f[1]; showInviteFailure(f[0], f[1]); }
+      else { f[1] = "profil sekmesinde de gitmedi"; if (active()) showInviteFailure(f[0], f[1]); } // Durdur sonrası uydurma neden yazma
       if (!active()) break; // iptal sonrası bekletme; onaylı gönderim yukarıda zaten sayıldı
       await sleep(rand(...GAP));
     }

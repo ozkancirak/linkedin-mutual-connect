@@ -43,6 +43,11 @@ class El {
     this._display = undefined;
   }
   append(...kids) { for (const k of kids) { k.parentElement = this; this.children.push(k); } return this; }
+  setAttribute(n, v) { this._attrs[n] = v; }
+  remove() {
+    const p = this.parentElement;
+    if (p) { p.children = p.children.filter((c) => c !== this); this.parentElement = null; }
+  }
   getAttribute(n) { return this._attrs[n] ?? null; }
   contains(el) { for (let e = el; e; e = e.parentElement) if (e === this) return true; return false; }
   click() { this.clicked++; this._onClick?.(); }
@@ -422,4 +427,83 @@ test("manuel kopya iki limitin de altındayken profil sekmesi açar", async () =
   assert.equal(env._store.sent.length, 1); // sekme açılınca sayı artmaz; gönderim profil sekmesinde sayılır
   assert.equal(env.entry.busy, false);
   assert.ok(noLimitMsg(env));
+});
+
+// --- Kartta davet hatası gösterimi (manuel tıklama): neden role=status ile kartta, düğme durumu korunur ---
+const cardFeedback = (entry) => entry.clone.querySelectorAll("[role=status]");
+
+test("manuel kopya: doğrulanamazsa hata nedeni kartta görünür, düğme 'Doğrulanamadı' kalır", async () => {
+  const { entry, clone, handler } = manualEnv(() => () => {}); // tıklama etkisiz: Beklemede gelmez
+  await handler(evt);
+  const fb = cardFeedback(entry);
+  assert.equal(fb.length, 1);
+  assert.equal(entry.feedback, fb[0]);
+  assert.match(fb[0].textContent, /doğrulanamadı/);
+  assert.equal(fb[0].hidden, false);
+  assert.equal(clone.b.textContent, "Doğrulanamadı"); // mevcut düğme durumu korunur
+  assert.equal(clone.b.disabled, true);
+});
+
+test("manuel kopya: limit nedeni kartta görünür; limit kalkıp gönderim onaylanınca hata metni temizlenir", async () => {
+  const env = limitEnv({ cap: 2, seedSent: todaySeed(2) }); // bugün=2=cap
+  await env.handler(evt);
+  let fb = cardFeedback(env.entry);
+  assert.equal(fb.length, 1);
+  assert.equal(fb[0].textContent, "Günlük limite ulaşıldı");
+  assert.equal(env.clone.b.textContent, "Limit doldu"); // mevcut düğme durumu korunur
+  assert.ok(!env.clone.b.disabled);
+
+  env._store.sent.length = 0; // limit kalktı: aynı düğme yeniden denenir
+  await env.handler(evt);
+  assert.equal(env.entry.sent, true);
+  fb = cardFeedback(env.entry);
+  assert.equal(fb.length, 0); // başarıda/yeni denemede hata metni temizlendi
+  assert.equal(env.entry.feedback, undefined);
+  assert.equal(env.clone.b.textContent, "Gönderildi");
+});
+
+test("manuel kopya: önceden bekleyen davette neden kartta görünür, düğme 'Beklemede' kalır", async () => {
+  const bekleyen = new El("button", { text: "Beklemede" });
+  const doc = card({ slug: "ali-yilmaz", name: "Ali Yılmaz", aria: "Invite Ali Yılmaz to connect", extraBtns: [bekleyen] });
+  const clone = card({ slug: "ali-yilmaz", name: "Ali Yılmaz", aria: "Invite Ali Yılmaz to connect" });
+  const api = load(doc, inviteDialog().dialog);
+  api.setBoxGrid(new El("div"));
+  const entry = { clone: clone.el, src: doc.b, url: HEDEF };
+  api.addEntry(entry, 3);
+  await clone.b._listeners.click(evt);
+  const fb = cardFeedback(entry);
+  assert.equal(fb.length, 1);
+  assert.match(fb[0].textContent, /zaten var/);
+  assert.equal(clone.b.textContent, "Beklemede"); // mevcut düğme durumu korunur
+  assert.equal(clone.b.disabled, true);
+  assert.doesNotMatch(entry.clone.style.boxShadow || "", /cc1016/); // Beklemede hâli kırmızı çerçeveyi temizler
+});
+
+test("manuel kopya: LinkedIn limit bildirimi kartta görünür; bildirim kalkınca yeniden deneme hatayı temizler", async () => {
+  const doc = card({ slug: "ali-yilmaz", name: "Ali Yılmaz", aria: "Invite Ali Yılmaz to connect" });
+  const clone = card({ slug: "ali-yilmaz", name: "Ali Yılmaz", aria: "Invite Ali Yılmaz to connect" });
+  const toast = new El("div", { className: "artdeco-toast-item", innerText: "You have reached your weekly invitation limit" });
+  const api = load(doc, toast, inviteDialog().dialog);
+  api.setBoxGrid(new El("div"));
+  const entry = { clone: clone.el, src: doc.b, url: HEDEF };
+  api.addEntry(entry, 3);
+  let mode = "noop";
+  doc.b._onClick = () => { if (mode === "ok") pending(doc.b); };
+  const handler = clone.b._listeners.click;
+
+  await handler(evt);
+  let fb = cardFeedback(entry);
+  assert.equal(fb.length, 1);
+  assert.match(fb[0].textContent, /invitation limit/i);
+  assert.equal(clone.b.textContent, "Tekrar dene");
+  assert.equal(entry.sent, undefined);
+  assert.equal(api._store.sent.length, 0);
+
+  toast.remove(); // bildirim kalktı: yeniden dene
+  mode = "ok";
+  await handler(evt);
+  assert.equal(entry.sent, true);
+  assert.equal(cardFeedback(entry).length, 0); // hata metni temizlendi
+  assert.equal(clone.b.textContent, "Gönderildi");
+  assert.equal(api._store.sent.length, 1);
 });

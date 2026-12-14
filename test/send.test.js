@@ -238,3 +238,65 @@ test("closePopups yalnızca davet penceresini kapatır, Escape basmaz", () => {
   assert.equal(otherClose.clicked, 0);
   assert.equal(doc.dispatched.length, 0);
 });
+
+// --- Kartta davet hatası gösterimi: showInviteFailure / clearInviteFailure / markClone ---
+test("kartta davet hatası: tek role=status metni güncellenir, gönderimde temizlenir, gönderilen/iptal karta yazılmaz", () => {
+  const children = new Set();
+  const feedback = {
+    style: {},
+    hidden: true,
+    _attrs: {},
+    setAttribute(n, v) { this._attrs[n] = v; },
+    remove() { children.delete(this); },
+  };
+  const connectBtn = {
+    style: {},
+    textContent: "Bağlan",
+    innerText: "Bağlan",
+    disabled: false,
+    getAttribute: (n) => (n === "aria-label" ? "Invite Ali Yılmaz to connect" : null),
+  };
+  const clone = {
+    style: {},
+    append: (el) => children.add(el),
+    querySelectorAll: (sel) => (sel.includes("button") ? [connectBtn] : []),
+  };
+  const m = { clone };
+  const api = vm.runInNewContext(src + "\n;({ showInviteFailure, clearInviteFailure, markClone })", {
+    document: { createElement: () => feedback },
+    isConnect: (b) => /connect|bağlan/i.test((b.getAttribute?.("aria-label") || "") + " " + (b.innerText || "")),
+  });
+
+  api.showInviteFailure(m, { why: "Davet e-posta doğrulaması istiyor" });
+  assert.equal(feedback.textContent, "Davet e-posta doğrulaması istiyor");
+  assert.equal(feedback._attrs.role, "status");
+  assert.equal(feedback.hidden, false);
+  assert.equal(children.size, 1);
+  assert.equal(clone.style.flexDirection, "column");
+  assert.match(clone.style.boxShadow, /cc1016/);
+
+  api.showInviteFailure(m, "Davet onayı alınamadı"); // düz metin biçimi de kabul edilir, öğe çoğaltılmaz
+  assert.equal(feedback.textContent, "Davet onayı alınamadı");
+  assert.equal(children.size, 1);
+
+  api.clearInviteFailure(m);
+  assert.equal(children.size, 0);
+  assert.equal(m.feedback, undefined);
+  assert.equal(clone.style.flexDirection, "");
+
+  api.showInviteFailure(m, { why: "tekrar hata" });
+  assert.equal(children.size, 1);
+  api.markClone(m); // gönderim onayı: hata metni kalkar, düğme "Gönderildi" olur
+  assert.equal(children.size, 0);
+  assert.equal(connectBtn.textContent, "Gönderildi");
+  assert.equal(connectBtn.disabled, true);
+
+  m.sent = true;
+  api.showInviteFailure(m, { why: "gönderildi sonrası hata yazılmaz" });
+  assert.equal(children.size, 0);
+  m.sent = false;
+  api.showInviteFailure(m, { why: "Durduruldu: işlem iptal edildi", cancelled: true });
+  assert.equal(children.size, 0);
+  api.showInviteFailure(m, {});
+  assert.equal(children.size, 0);
+});

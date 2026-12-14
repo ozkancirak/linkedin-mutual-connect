@@ -11,7 +11,7 @@ const load2 = (name) => fs.readFileSync(path.join(__dirname, "..", "src", name),
 const HEDEF = "https://www.linkedin.com/in/ali-yilmaz";
 const eventsSrc = load2("events.js");
 const mainCombined = load2("core.js") + "\n" + load2("people.js") + "\n" + load2("send.js") +
-  "\n;({ run, scan, addEntry, marks, setBoxGrid: (el) => { boxGrid = el; } })";
+  "\n;({ run, scan, addEntry, marks, setScanned: (v) => { scanned = v; }, setBox: (el) => { box = el; }, setBoxGrid: (el) => { boxGrid = el; } })";
 
 // ---------- A) events.js: SPA rota değişimi + pagehide ----------
 const loadEvents = ({ pathname = "/mynetwork/grow/", status = "running", profileToken = "tok1" } = {}) => {
@@ -115,6 +115,7 @@ const matchTok = (el, tok) =>
   : tok === 'a[href*="/in/"]' ? el.tagName === "A" && (el.href || el.getAttribute?.("href") || "").includes("/in/")
   : tok === "a" ? el.tagName === "A"
   : tok === "[role=dialog]" || tok === "[role=alertdialog]" ? el.getAttribute("role") === tok.slice(6, -1)
+  : tok.startsWith("[role=") ? el.getAttribute("role") === tok.slice(6, -1)
   : tok.startsWith(".") ? (el.getAttribute("class") || "").split(/\s+/).includes(tok.slice(1))
   : el.tagName === tok.toUpperCase();
 const match = (el, sel) => sel.split(",").some((t) => matchTok(el, t.trim()));
@@ -139,6 +140,11 @@ class El {
     this._display = display;
   }
   append(...kids) { for (const k of kids) { k.parentElement = this; this.children.push(k); } return this; }
+  setAttribute(n, v) { this._attrs[n] = v; }
+  remove() {
+    const p = this.parentElement;
+    if (p) { p.children = p.children.filter((c) => c !== this); this.parentElement = null; }
+  }
   getAttribute(n) { return this._attrs[n] ?? null; }
   contains(el) { for (let e = el; e; e = e.parentElement) if (e === this) return true; return false; }
   click() { this.clicked++; this._onClick?.(); }
@@ -245,4 +251,31 @@ test("wire(): elle tıklanan kopyada Bağlan sonrası rota değişirse 'Not olma
   assert.equal(entry.sent, false);
   assert.equal(clone.b.textContent, "Tekrar dene"); // iptal sonucu: belirsiz sayılmaz, yeniden denenebilir
   assert.deepEqual(h.store.sent, []);
+  assert.equal(entry.feedback, undefined); // iptal, karta hata metni yazmaz
+});
+
+test("otomatik tur: doğrulanamayan davette hata nedeni kartta role=status ile görünür", async () => {
+  const h = loadMain();
+  const page = cardEl();
+  h.body.append(page.el);
+  const clone = cardEl();
+  const entry = { clone: clone.el, src: page.b, url: HEDEF, sent: false };
+  h.api.addEntry(entry, 3);
+  h.api.setBox(new El("section")); // scanned yolunda run() üst alanı kaydırır
+  h.api.setScanned(true); // tarama bitmiş sayılır: tur doğrudan gönderime gider
+  page.b._onClick = () => {}; // tıklama etkisiz: Beklemede gelmez -> doğrulanamadı
+
+  await h.api.run();
+
+  assert.equal(page.b.clicked, 1);
+  assert.equal(entry.sent, false);
+  assert.equal(entry.uncertain, true);
+  const fb = entry.clone.querySelectorAll("[role=status]");
+  assert.equal(fb.length, 1);
+  assert.equal(entry.feedback, fb[0]);
+  assert.match(fb[0].textContent, /doğrulanamadı/);
+  assert.equal(fb[0].hidden, false);
+  assert.equal(clone.b.textContent, "Connect"); // kopya düğmesinin yazısı değişmez: neden ayrı metinde durur
+  assert.match(h.s.msg, /doğrulanamadı/); // panel mesajı da korunur
+  assert.deepEqual(h.store.sent, []); // sayaç artmadı
 });
