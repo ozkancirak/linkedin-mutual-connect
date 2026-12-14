@@ -1,6 +1,9 @@
 // Çalışır: linkedin.com/mynetwork/* ("Tanıyor olabileceğiniz kişiler")
-// Bağlan butonu: İngilizce ("Connect", "Invite X to connect") ve Türkçe ("Bağlantı kur", "...bağlantı kurmaya davet et")
-const CONNECT = /invite .* to connect|^connect$|bağlantı kur|^bağlan$/i;
+// Bağlan aksiyonu: yalnız <button> değil, öneri kartlarındaki [role="button"] ve custom-invite bağlantıları da.
+const CARD_ACTIONS = 'button,[role="button"],a[href*="/custom-invite"]';
+// Bağlan etiketi: İngilizce ("Connect", "Connect with X", "Invite X to connect") ve Türkçe
+// ("Bağlan", "Bağlantı kur", "X ile bağlantı kur", "...bağlantı kurmaya davet et"). Çıpalı: alt dizge yetmez.
+const CONNECT = /^(?:connect(?: with .+)?|invite .+ to connect|bağlan|(?:.+ ile )?bağlantı kur(?:\s*[:\-]\s*.+|\s+.+)?|(?:.+ )?bağlantı kurmaya davet et)$/iu;
 const MUTUAL_N = /(\d+)\s+(other\s+|diğer\s+)?(mutual|ortak)/i;
 const MUTUAL_ANY = /mutual connection|ortak bağlantı/i;
 const LIMIT = /invitation limit|weekly invitation|davet (sınırı|limiti)|haftalık davet/i;
@@ -8,8 +11,14 @@ const WEEK_CAP = 100; // LinkedIn'in yaklaşık haftalık tavanı (kayan 7 gün)
 const DAY = 864e5;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
-// Hem aria-label hem görünen yazı denenir: dile göre biri farklı olabilir (ör. Türkçede etiket başka, yazı "Bağlantı kur")
-const isConnect = (b) => CONNECT.test((b.getAttribute("aria-label") || "").trim()) || CONNECT.test((b.innerText || "").trim());
+// Hem aria-label hem görünen yazı denenir: dile göre biri farklı olabilir (ör. Türkçede etiket başka, yazı "Bağlantı kur").
+// Çok satırlı etiketler tek satıra iner; innerText yoksa textContent yedeğe bakılır. getClientRects yoksa öğe görünür sayılır
+// (sahte DOM/test ortamıyla uyum; gerçek DOM'da gizli öğe boş dikdörtgen listesi verir). Ad `isShown`: send.js'in `isVisible`'ı ile çakışmaz.
+const cleanText = (text) => String(text ?? "").trim().replace(/\s+/g, " ");
+const actionLabels = (el) => [el?.getAttribute?.("aria-label"), el?.innerText || el?.textContent].map(cleanText);
+const isConnect = (el) => actionLabels(el).some((label) => CONNECT.test(label));
+const isShown = (el) => !!el && (typeof el.getClientRects !== "function" || el.getClientRects().length > 0);
+const connectActions = (el) => (el?.querySelectorAll ? [...el.querySelectorAll(CARD_ACTIONS)].filter(isConnect) : []);
 const mutualCount = (text) => {
   const m = text.match(MUTUAL_N);
   if (m) return +m[1] + (m[2] ? 1 : 0); // "Eda and 5 other mutual connections" => 6
@@ -60,12 +69,12 @@ async function sweepPending() {
   } catch { /* temizlik kritik değil */ }
 }
 
-// Bağlan butonundan yukarı çık: tek butonlu ve "ortak" metni içeren ilk ata = kart
+// Bağlan aksiyonundan yukarı çık: tek görünür Bağlan'lı ve "ortak" metni içeren ilk ata = kart.
+// Tırmanış MAIN'de (ve BODY'de) durur: sayfanın bütününü kart sayma.
 function cardOf(btn) {
-  for (let el = btn.parentElement; el; el = el.parentElement) {
-    const btns = [...el.querySelectorAll("button")].filter((b) => isConnect(b));
-    if (btns.length > 1) return null;
-    if (mutualCount(el.innerText)) return el;
+  for (let el = btn?.parentElement; el && el.tagName !== "MAIN" && (typeof document === "undefined" || el !== document.body); el = el.parentElement) {
+    if (connectActions(el).filter(isShown).length > 1) return null;
+    if (mutualCount(el.innerText || "")) return el;
   }
   return null;
 }

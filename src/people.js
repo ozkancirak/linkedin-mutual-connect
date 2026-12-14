@@ -1,12 +1,26 @@
-const hasConnect = (el) => [...el.querySelectorAll("button")].some((b) => isConnect(b));
+const hasConnect = (el) => connectActions(el).some(isShown);
+// Item adayı seçimi için "kanonik profil bağlantısı var mı" sinyali. Bu kimlik değildir: sahip yine
+// sıkı profileUrl(item, btn) ile çözülür; birden çok farklı adres + genel etiket belirsiz kalır, kart atlanır.
+const hasProfileLink = (el) => (el?.querySelectorAll ? [...el.querySelectorAll('a[href*="/in/"]')] : [])
+  .some((a) => canonicalProfileUrl(a.href || a.getAttribute?.("href")));
 
-// Kartı taşıyan "satır öğesi": kardeşlerinin çoğu da Bağlan butonlu kart olan en yakın ata (grid mi carousel mi fark etmez)
+// Kartı taşıyan öğe: tek Bağlan'lı atalar boyunca yukarı çıkılır (birden çok görünür Bağlan içeren atada durulur:
+// o artık tek kişinin kartı değil satırın kendisidir). Satırda başka profil+Bağlan'lı kardeş varsa o ata kart öğesidir:
+// 2'li satır ve carousel'de de çalışır (önceden en az 3 kardeş aranıyordu). Bulunamazsa profil bağlantısı içeren
+// en yakın tek Bağlan'lı ata kullanılır. MAIN/BODY sınırında durulur.
 function itemOf(el) {
-  for (let e = el; e.parentElement && e !== document.body; e = e.parentElement) {
-    const sib = [...e.parentElement.children];
-    if (sib.length >= 3 && sib.filter(hasConnect).length >= 3) return e;
+  let withProfile;
+  for (let e = el; e?.parentElement && e !== document.body && e.tagName !== "MAIN"; e = e.parentElement) {
+    if (connectActions(e).filter(isShown).length > 1) break;
+    const peers = [...(e.parentElement.children || [])].filter((peer) => peer !== e);
+    if (hasProfileLink(e)) {
+      withProfile ||= e;
+      if (peers.some((peer) => hasConnect(peer) && hasProfileLink(peer))) return e;
+    } else if (peers.filter(hasConnect).length >= 2) {
+      return e;
+    }
   }
-  return el;
+  return withProfile || el;
 }
 
 // Sayfanın en üstündeki "Ortak bağlantısı olanlar" alanı. Kartların kopyaları burada durur,
@@ -104,7 +118,8 @@ const marked = new WeakSet();
 let armed = false; // "Taramayı başlat"a basılınca açılır: ondan sonra gelen yeni kartlar da kendiliğinden taranır
 const onGrow = () => location.pathname.startsWith("/mynetwork/");
 const OUTLINE = ";outline:3px solid #0a66c2;outline-offset:2px;border-radius:10px";
-const firstConnect = () => [...document.querySelectorAll("button")].find((b) => isConnect(b) && !box?.contains(b));
+const pageConnects = () => connectActions(document).filter((b) => isShown(b) && !box?.contains(b));
+const firstConnect = () => pageConnects()[0];
 
 // Sayfada bu kişinin gerçek Bağlan butonunu bul (yenileme sonrası geri gelen kopya için).
 // Aday düğme bazında denetlenir: düğmenin kartından çözülen SAHİP adresi TAM hedefle aynı olmalı.
@@ -119,8 +134,8 @@ function btnByUrl(url) {
   const want = profilePath(url);
   if (!want) return null;
   const hits = new Set();
-  for (const b of document.querySelectorAll("button")) {
-    if (!b.isConnected || box?.contains(b) || !isConnect(b)) continue;
+  for (const b of connectActions(document)) {
+    if (!b.isConnected || box?.contains(b) || !isShown(b)) continue;
     if (sameProfile(ownerUrlOfBtn(b), want)) hits.add(b);
   }
   return hits.size === 1 ? [...hits][0] : null;
@@ -141,7 +156,7 @@ function liveBtnFor(entry) {
 // Kopyadaki Bağlan düğmesi: gerçek kart bu sayfadaysa AYNI sekmede onun düğmesine basar ("Davetinize not eklensin mi?"
 // çıkarsa "Not olmadan gönder"i de tıklar). Gerçek kart sayfada yoksa profili yeni sekmede açar, orada otomatik gönderilir.
 function wire(entry) {
-  const cb = [...entry.clone.querySelectorAll("button")].find((x) => isConnect(x));
+  const cb = connectActions(entry.clone)[0];
   cb?.addEventListener("click", async (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -223,7 +238,7 @@ function addEntry(entry, n) {
   // Kopyanın kendi Bağlan düğmesinden çözülen sahip, adresle aynı olmalı; çelişki/belirsizlik varsa
   // (ör. eski önbellekte ortak bağlantının adresiyle anahtarlanmış kart) kayıt hiç oluşturulmaz:
   // ne aynı sekmede tıklama ne de profil sekmesi yedeği yanlış kişiyi hedefleyebilir.
-  const cb0 = [...entry.clone.querySelectorAll("button")].find((x) => isConnect(x));
+  const cb0 = connectActions(entry.clone)[0];
   if (cb0 && !sameProfile(profileUrl(entry.clone, cb0), entry.url)) return;
   // Kopyayı KENDİ kutumuza sarıyoruz: rozet, çerçeve ve soluklaştırma LinkedIn'in elemanına değil bizim kutuya bağlı olsun.
   // (LinkedIn elemanı "display:contents" gibi kutusuz olursa rozet sayfanın başka yerine yapışıyordu.)
@@ -290,8 +305,7 @@ async function restoreWhenReady() {
 // Sayfadaki yeni kartlara bir kez bakar. Elle ya da otomatik kaydırma fark etmez.
 function scanOnce() {
   let seen = 0, added = 0, first;
-  for (const b of document.querySelectorAll("button")) {
-    if (!isConnect(b) || box?.contains(b)) continue; // kendi kopyalarımıza bakma
+  for (const b of pageConnects()) {
     seen++;
     first ||= b;
     const c = cardOf(b);
@@ -348,7 +362,7 @@ new MutationObserver(() => {
 
 // Kaydırdıktan sonra yeni buton ya da yeni yükseklik gelene kadar bekler (en fazla ms). Geldiyse hemen true döner.
 async function waitGrow(n0, h0, ms, active) {
-  const count = () => [...document.querySelectorAll("button")].filter((b) => isConnect(b) && !box?.contains(b)).length;
+  const count = () => pageConnects().length;
   for (const t0 = Date.now(); Date.now() - t0 < ms && active(); ) {
     await sleep(50);
     if (!active()) break;
@@ -373,7 +387,7 @@ async function scan(keep, id = ++runId) {
   try {
     for (let step = 0; active() && idle < 3 && step < 150; step++) { // 150 tur: ne olur ne olmaz üst sınır
       scanOnce();
-      const btns = [...document.querySelectorAll("button")].filter((b) => isConnect(b) && !box?.contains(b));
+      const btns = pageConnects();
       const n0 = btns.length, h0 = document.documentElement.scrollHeight;
       // Listenin son kartını ekranın üstüne getir: LinkedIn'de sayfayı çoğu zaman window değil içteki bir kutu
       // kaydırıyor. scrollIntoView hangi kutu kayıyorsa onu kaydırır ve altındaki "daha fazla yükle"yi tetikler.
