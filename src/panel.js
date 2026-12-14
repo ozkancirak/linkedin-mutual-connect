@@ -119,9 +119,10 @@ function info() {
   if (s.dry) return "Sadece kişi bulur, davet göndermez.";
   if (!marks.length) return "Henüz kimse bulunmadı. Başlat önce arar, sonra gönderir.";
   const unsent = marks.filter((m) => !m.sent).length, sentN = marks.length - unsent;
-  const plan = Math.min(unsent, Math.max(0, s.cap - s.today)); // günlük limite kadar, ortağı çok olandan başlayarak
+  const plan = Math.max(0, Math.min(unsent, s.cap - s.today, WEEK_CAP - s.week));
+  const limit = s.today >= s.cap ? "Günlük limite ulaşıldı" : "Haftalık limite ulaşıldı";
   return `<b>${marks.length}</b> kişi bulundu${sentN ? ` · ${sentN} gönderildi` : ""}<br>` +
-    (plan ? `<b>${plan}</b> kişiye davet gönderilecek` : unsent ? "Günlük limite ulaşıldı" : "Gönderilecek kişi kalmadı");
+    (plan ? `<b>${plan}</b> kişiye davet gönderilecek` : unsent ? limit : "Gönderilecek kişi kalmadı");
 }
 
 function render() {
