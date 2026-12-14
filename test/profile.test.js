@@ -125,6 +125,8 @@ const loadProfile = (sc, { href = HEDEF, pending } = {}) => {
 test("autoProfile başarı: üst kart Bağlan + notsuz gönder, öneri düğmesi tıklanmaz", async () => {
   const sc = scene({ headerConnect: true, rec: true });
   sc.connectBtn._onClick = () => { sc.dialog._display = "block"; };
+  // Onay: notsuz gönder sonrası ÜST karttaki düğme Beklemede/Pending'e döner (tıklama tek başına yetmez)
+  sc.sendBtn._onClick = () => { sc.connectBtn.innerText = "Beklemede"; sc.connectBtn.textContent = "Beklemede"; };
   const { autoProfile, store } = loadProfile(sc, { pending: { url: HEDEF, t: Date.now(), auto: true } });
   await autoProfile();
   assert.equal(sc.connectBtn.clicked, 1);
@@ -179,4 +181,78 @@ test("başlık kartında Bağlan yoksa yakındaki öneri düğmesi tıklanmaz", 
   assert.equal(sc.sendBtn.clicked, 0);
   assert.equal(store.connectResult.ok, false);
   assert.equal(store.people[HEDEF].sent, false);
+});
+
+const pendingBtn = (el) => { el.innerText = "Beklemede"; el.textContent = "Beklemede"; el._attrs["aria-label"] = "Beklemede"; };
+
+test("autoProfile doğrulanamadı: notsuz gönder tıklansa da üst kart Beklemede olmazsa sayılmaz, ikinci tıklama yok", async () => {
+  const sc = scene({ headerConnect: true, rec: true });
+  sc.connectBtn._onClick = () => { sc.dialog._display = "block"; };
+  // sendBtn'e bilerek hiçbir geçiş bağlanmıyor: Beklemede görülmeden onay yok
+  const { autoProfile, store } = loadProfile(sc, { pending: { url: HEDEF, t: Date.now(), auto: true } });
+  await autoProfile();
+  assert.equal(sc.connectBtn.clicked, 1); // tek Bağlan tıklaması, yeniden deneme yok
+  assert.equal(sc.sendBtn.clicked, 1); // tek gönder tıklaması
+  assert.equal(sc.recBtn.clicked, 0);
+  assert.equal(store.connectResult.ok, false);
+  assert.equal(store.connectResult.uncertain, true);
+  assert.match(store.connectResult.why, /doğrulanamadı/);
+  assert.match(store.connectResult.why, /yeniden denenmedi/);
+  assert.equal(store.people[HEDEF].sent, false);
+  assert.equal(store.sent.length, 0); // sayaç artırılmadı
+});
+
+test("autoProfile önceden bekleyen davet yeni gönderim sayılmaz (tıklama yok)", async () => {
+  const sc = scene({ headerConnect: true, rec: false });
+  pendingBtn(sc.connectBtn); // üst kartta düğme zaten Beklemede
+  const { autoProfile, store } = loadProfile(sc, { pending: { url: HEDEF, t: Date.now(), auto: true } });
+  await autoProfile();
+  assert.equal(sc.connectBtn.clicked, 0);
+  assert.equal(sc.sendBtn.clicked, 0);
+  assert.equal(store.connectResult.ok, false);
+  assert.equal(store.connectResult.preexisting, true);
+  assert.equal(store.people[HEDEF].sent, false);
+  assert.equal(store.sent.length, 0);
+});
+
+test("autoProfile ilgisiz öneri kartındaki Beklemede ne onay ne önceden-var sayılır", async () => {
+  const sc = scene({ headerConnect: true, rec: true });
+  pendingBtn(sc.recBtn); // başka kişinin kartındaki Beklemede: eski genel metin taraması bunu başarı sayardı
+  sc.connectBtn._onClick = () => { sc.dialog._display = "block"; };
+  sc.sendBtn._onClick = () => pendingBtn(sc.connectBtn);
+  const { autoProfile, store } = loadProfile(sc, { pending: { url: HEDEF, t: Date.now(), auto: true } });
+  await autoProfile();
+  assert.equal(sc.connectBtn.clicked, 1);
+  assert.equal(sc.recBtn.clicked, 0);
+  assert.equal(sc.sendBtn.clicked, 1);
+  assert.equal(store.connectResult.ok, true);
+  assert.equal(store.people[HEDEF].sent, true);
+  assert.equal(store.sent.length, 1);
+});
+
+test("autoProfile ilgisiz Beklemede varken hedef doğrulanmazsa belirsizdir, sayaç artmaz", async () => {
+  const sc = scene({ headerConnect: true, rec: true });
+  pendingBtn(sc.recBtn);
+  // Bağlan tıklaması hiçbir şey yapmıyor: ne pencere ne üst kartta Beklemede
+  const { autoProfile, store } = loadProfile(sc, { pending: { url: HEDEF, t: Date.now(), auto: true } });
+  await autoProfile();
+  assert.equal(sc.connectBtn.clicked, 1); // tek tıklama, çoğaltma yok
+  assert.equal(sc.recBtn.clicked, 0);
+  assert.equal(sc.sendBtn.clicked, 0);
+  assert.equal(store.connectResult.ok, false);
+  assert.equal(store.connectResult.uncertain, true);
+  assert.equal(store.people[HEDEF].sent, false);
+  assert.equal(store.sent.length, 0);
+});
+
+test("autoProfile penceresiz doğrudan Beklemede geçişi onaydır (tek tıklama)", async () => {
+  const sc = scene({ headerConnect: true, rec: false });
+  sc.connectBtn._onClick = () => pendingBtn(sc.connectBtn);
+  const { autoProfile, store } = loadProfile(sc, { pending: { url: HEDEF, t: Date.now(), auto: true } });
+  await autoProfile();
+  assert.equal(sc.connectBtn.clicked, 1);
+  assert.equal(sc.sendBtn.clicked, 0);
+  assert.equal(store.connectResult.ok, true);
+  assert.equal(store.people[HEDEF].sent, true);
+  assert.equal(store.sent.length, 1);
 });

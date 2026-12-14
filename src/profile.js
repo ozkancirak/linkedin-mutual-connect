@@ -27,9 +27,9 @@ async function autoProfile() {
   toast("Otomatik Bağlan: davet gönderiliyor…");
 
   // Sonucu bildir (ana sekme bekliyor). Eklentinin açtığı sekme ise kendisi kapatılır.
-  const report = async (good, text) => {
+  const report = async (good, text, extra = {}) => {
     toast(text);
-    await chrome.storage.local.set({ connectResult: { url: "https://www.linkedin.com" + want, ok: good, t: Date.now() } });
+    await chrome.storage.local.set({ connectResult: { url: "https://www.linkedin.com" + want, ok: good, t: Date.now(), ...extra } });
     if (p.auto) setTimeout(() => chrome.runtime.sendMessage({ type: "closeTab" }).catch(() => {}), good ? 700 : 1500);
     else if (good) setTimeout(() => window.close(), 1500); // elle tıklanıp açılan sekme: izin yoksa tarayıcı kapatmaz, zararsız
   };
@@ -56,7 +56,26 @@ async function autoProfile() {
       .filter((x) => { const h = headerOf(x); return h && [...h.querySelectorAll("button,[role=menuitem],a")].filter(isProfileConnect).length === 1; });
     return valid.length === 1 ? valid[0] : null;
   };
-  const pendingNow = () => /beklemede|pending|daveti geri çek|withdraw/i.test((document.querySelector("main")?.innerText || "").slice(0, 2500));
+  // Onay yalnız TAM hedef profilin üst kartında aranır: sayfanın başka yerindeki (öneri kartları vb.)
+  // "pending" yazısı ya da eski genel metin taraması başarı sayılmaz. Üst kart = h1'i içeren ilk section
+  // (yoksa Bağlan adayının başlık kartı); düğme o kartta Beklemede/Pending'e dönmüşse onay vardır.
+  const topSection = () => {
+    const main = document.querySelector("main"), h1 = main?.querySelector("h1");
+    if (!main || !h1) return null;
+    for (let e = h1.parentElement; e && e !== main; e = e.parentElement) if (e.tagName === "SECTION") return e.contains(h1) ? e : null;
+    for (let e = h1.parentElement; e && e !== main; e = e.parentElement) if (e.contains(h1)) return e;
+    return null;
+  };
+  const pendingInTop = (btnArg = null) => {
+    const scopes = new Set();
+    const sec = topSection(); if (sec) scopes.add(sec);
+    const hdr = btnArg ? headerOf(btnArg) : null; if (hdr) scopes.add(hdr);
+    for (const s of scopes) {
+      const cand = s.querySelectorAll ? [...s.querySelectorAll("button,[role=button],a,[role=menuitem]")] : [];
+      if (cand.some(isPendingBtn)) return true;
+    }
+    return !!btnArg && isPendingBtn(btnArg);
+  };
   const aborted = () => report(false, "Otomatik Bağlan: profil değişti, işlem iptal edildi (elle dene)");
 
   let btn = null;
@@ -73,27 +92,36 @@ async function autoProfile() {
     }
   }
   if (!onTarget()) return aborted();
+  // Tıklamadan önce üst kartta zaten Beklemede varsa davet önceden gitmiş demektir: tıklanmaz, yeni gönderim sayılmaz.
+  if (pendingInTop(btn)) return report(false, "Otomatik Bağlan: bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı", { preexisting: true, why: "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı" });
   if (!btn) return report(false, "Otomatik Bağlan: Bağlantı kur butonu bulunamadı (elle dene)");
 
-  // Sayfa tam canlanmadan yapılan ilk tıklama yutulabiliyor: etki görene kadar (en çok 5 kez) tıklamayı tekrarla.
-  // Her denemeden önce adres TAM hedef profil mi, düğme hâlâ bağlı+aynı üst kartta mı diye yeniden denetlenir
-  // (SPA geçişi/LinkedIn'in düğmeyi geri dönüştürmesi yanlış kişiye tıklama yaratmasın).
-  let done = pendingNow(); // zaten bekliyorsa (davet önceden gitmiş) tekrar tıklama
-  for (let attempt = 1; attempt <= 5 && !done; attempt++) {
-    if (attempt > 1) toast(`Otomatik Bağlan: yeniden deniyor (${attempt}/5)…`);
-    if (!onTarget()) return aborted();
-    btn = btn.isConnected && isProfileConnect(btn) && headerOf(btn) && topY(btn) < 800 ? btn : findTop();
-    if (!btn || !onTarget()) return btn ? aborted() : report(false, "Otomatik Bağlan: Bağlantı kur butonu bulunamadı (elle dene)");
-    btn.click();
-    for (let i = 0; i < 28 && !done; i++) { // her denemede ~1,4 sn bekle
-      await sleep(50);
-      if (!onTarget()) return aborted(); // beklerken profil değiştiyse ne gönder düğmesi ne "beklemede" yazısı yeni sayfadan okunur
-      const send = noteSendBtn(); // "Davetinize not eklensin mi?" (gölge DOM dahil)
-      if (send) { send.click(); await sleep(500); done = true; break; }
-      if (pendingNow()) done = true;
-    }
+  // Bağlan'a BİR kez basılır. Sonuç belirsizse ikinci tıklama/profil yeniden denemesi YOKTUR (çoğaltma riski):
+  // tıklama yutulsa bile onay (üst kartta Beklemede) görülmeden sayılmaz, kullanıcı LinkedIn'de kontrol eder.
+  // Her beklemede adres TAM hedef profil mi diye yeniden denetlenir (SPA geçişi yanlış kişiye tıklama yaratmasın).
+  if (!onTarget()) return aborted();
+  btn = btn.isConnected && isProfileConnect(btn) && headerOf(btn) && topY(btn) < 800 ? btn : findTop();
+  if (!btn || !onTarget()) return btn ? aborted() : report(false, "Otomatik Bağlan: Bağlantı kur butonu bulunamadı (elle dene)");
+  if (pendingInTop(btn)) return report(false, "Otomatik Bağlan: bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı", { preexisting: true, why: "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı" });
+  btn.click();
+  let confirmed = false, dialogClicked = false;
+  for (let i = 0; i < 60 && !confirmed; i++) { // ~3 sn: doğrudan Beklemede ya da "not ekle" penceresi
+    await sleep(50);
+    if (!onTarget()) return aborted(); // beklerken profil değiştiyse ne gönder düğmesi ne "beklemede" yazısı yeni sayfadan okunur
+    if (pendingInTop(btn)) { confirmed = true; break; }
+    const send = noteSendBtn(); // "Davetinize not eklensin mi?" (gölge DOM dahil)
+    if (send) { send.click(); dialogClicked = true; break; }
   }
-  if (!done) return report(false, "Otomatik Bağlan: davet gitmedi (elle dene)");
+  for (let i = 0; i < 60 && dialogClicked && !confirmed; i++) { // gönderden sonra da üst kartta Beklemede beklenir; ikinci tıklama yok
+    await sleep(50);
+    if (!onTarget()) return aborted();
+    if (pendingInTop(btn)) confirmed = true;
+  }
+  if (!confirmed) {
+    if (limitHit()) return report(false, "Otomatik Bağlan: LinkedIn davet limitine ulaştı; davet sayılmadı", { limit: true, why: "LinkedIn davet limitine ulaştı; davet sayılmadı" });
+    const why = "Davet sonucu doğrulanamadı" + (dialogClicked ? " ('Not olmadan gönder'e basıldı ama bu kişide Beklemede/Pending görülmedi)" : " (tıklamaya rağmen bu kişide Beklemede/Pending görülmedi)") + "; sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et";
+    return report(false, "Otomatik Bağlan: " + why, { uncertain: true, why });
+  }
 
   // Kaydet: sayaç ve önbellek (üstteki alandaki kart "Gönderildi" olsun)
   const { sent = [], people = {} } = await chrome.storage.local.get(["sent", "people"]);

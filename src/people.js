@@ -145,7 +145,7 @@ function wire(entry) {
   cb?.addEventListener("click", async (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (entry.busy) return; // çift tıklama
+    if (entry.busy || entry.sent || entry.uncertain || entry.preexisting) return; // çift tıklama / belirsiz ya da önceden bekleyen gönderimi tekrarlama
     const b = liveBtnFor(entry);
     if (b) {
       entry.busy = true;
@@ -159,6 +159,17 @@ function wire(entry) {
         refresh();
         cb.textContent = "Gönderildi";
         cb.disabled = true;
+      } else if (r.preexisting) {
+        entry.preexisting = true;
+        entry.why = r.why;
+        markClonePending(entry); // sayılmaz/kaydedilmez: davet zaten önceden bekliyordu
+      } else if (r.uncertain) {
+        entry.uncertain = true;
+        entry.why = r.why;
+        cb.textContent = "Doğrulanamadı";
+        cb.disabled = true;
+        cb.title = r.why;
+        entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
       } else {
         cb.textContent = "Tekrar dene"; // gitmedi: açık kalan pencereyi elle halledebilirsin
         entry.clone.style.boxShadow = "0 0 0 3px #cc1016";

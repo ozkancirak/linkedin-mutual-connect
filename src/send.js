@@ -4,6 +4,10 @@ const GAP = [450, 1000];
 const SEND_LABEL = /^(?:not olmadan gönder|not eklemeden gönder|send without a note|send|gönder)$/i;
 // Davet penceresinin TAM başlıkları (TR/EN). Genel "not ekle"/"add a note" yeterli değil.
 const INVITE_TITLE = /^(?:davetinize not eklensin mi|add a note to your invitation)\??$/i;
+// Davet sonrası TAM bu kişinin düğmesinde görülmesi gereken olumlu onay hâli. Tıklama, düğme/kart kaybolması,
+// genel etiket değişimi ya da başka yerdeki "pending" yazısı onay sayılmaz.
+const PENDING_LABEL = /^(?:pending|beklemede)$/i;
+const WITHDRAW_LABEL = /withdraw|geri çek/i;
 const normText = (s) => (s || "").trim().replace(/\s+/g, " ");
 
 // Görünürlük: gerçek tarayıcı API'leri (getComputedStyle + getClientRects); sahte DOM'a düşme yok
@@ -14,6 +18,7 @@ const isVisible = (el) => {
 };
 const isEnabled = (el) => !!el && !el.disabled && el.getAttribute?.("disabled") == null && el.getAttribute?.("aria-disabled") !== "true";
 const btnLabels = (x) => [(x.getAttribute?.("aria-label") || ""), (x.innerText || ""), (x.textContent || "")].map(normText).filter(Boolean);
+const isPendingBtn = (x) => !!x && btnLabels(x).some((l) => PENDING_LABEL.test(l) || WITHDRAW_LABEL.test(l));
 
 // Davet penceresi yalnız BAŞLIĞINDAN tanınır: aria-label, aria-labelledby hedefi ya da görünür başlık.
 // Gövde yazısı (mesaj içeriği dahil davet sorusunu içerse bile) ve genel "not ekle"/"add a note" asla yeterli değil.
@@ -59,6 +64,7 @@ const DIALOGS = "[role=dialog],[role=alertdialog],dialog[open],.artdeco-modal";
 
 // Açık pencere ya da uyarı yazısı (gitmeyen davetin sebebini anlamak için)
 const popupText = () => (deepAll(DIALOGS + ",[role=alert],.artdeco-toast-item")[0]?.innerText || "").trim().replace(/\s+/g, " ");
+const limitHit = () => { try { return typeof LIMIT !== "undefined" && LIMIT.test(popupText()); } catch { return false; } };
 // Tanı: gitmeyen davetteki pencerenin içini konsola yaz (düğme adları, gölge DOM var mı)
 function dialogInfo() {
   const d = deepAll(DIALOGS)[0];
@@ -80,22 +86,43 @@ function closePopups() {
 }
 
 
-// Bağlan'a basar ve davetin gittiğini doğrular: butonun etiketi ya da yazısı değişir ("Beklemede" vb.) ya da
-// "not ekle" penceresi çıkar (onu notsuz gönderir). Sabit bekleme yok. Gitmediyse {ok:false, why: sebep}.
+// Bağlan'a BİR kez basar; davet ancak TAM bu kişinin kartındaki düğme Beklemede/Pending'e dönerse onaylanır
+// ("not ekle" penceresi çıkarsa notsuz gönder düğmesine de BİR kez basılır, sonra yine aynı onay beklenir).
+// Tıklama, düğme/kart kaybolması, genel etiket değişimi ya da ilgisiz "pending" yazısı onay değildir:
+// onay yoksa sonuç belirsizdir (uncertain) ve çağıran taraf sayacı artırmadan/yeniden denemeden bırakır.
+// Tıklamadan önce zaten Beklemede ise (preexisting) tıklanmaz ve yeni gönderim sayılmaz.
 async function sendOne(b, wait = 2000) {
-  const snap = () => (b.getAttribute("aria-label") || "") + "|" + (b.innerText || "").trim();
-  const before = snap();
-  // Buton DOM'dan koptuysa LinkedIn listeyi yeniden çizmiş olabilir: aynı kişinin Bağlan butonu hâlâ sayfadaysa davet gitmemiştir
-  const who = b.getAttribute("aria-label");
-  const stillConnect = () => !!who && [...document.querySelectorAll("button")].some((x) => x.getAttribute("aria-label") === who && isConnect(x));
-  b.click();
+  if (!b) return { ok: false, why: "Bağlan düğmesi bulunamadı" };
+  const anchor = (() => { try { return typeof cardOf === "function" ? cardOf(b) : null; } catch { return null; } })() || b;
+  const pendingHere = () => {
+    if (isPendingBtn(b)) return true;
+    const scopes = [];
+    if (anchor !== b) scopes.push(anchor);
+    try { if (typeof cardOf === "function" && b.isConnected) { const c = cardOf(b); if (c && c !== anchor) scopes.push(c); } } catch {}
+    return scopes.some((s) => (s.querySelectorAll ? [...s.querySelectorAll("button,[role=button],a")].some(isPendingBtn) : false));
+  };
+  if (pendingHere()) return { ok: false, preexisting: true, why: "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı" };
+  try { b.click(); } catch (e) { return { ok: false, why: "Bağlan düğmesine tıklanamadı: " + (e?.message || e) }; }
+  const limitResult = () => ({ ok: false, limit: true, why: popupText() });
+  const uncertainResult = (dialogClicked) => ({
+    ok: false, uncertain: true,
+    why: "Davet sonucu doğrulanamadı" + (dialogClicked ? " ('Not olmadan gönder'e basıldı ama bu kişide Beklemede/Pending görülmedi)" : " (tıklamaya rağmen bu kişide Beklemede/Pending görülmedi)") + "; sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et",
+  });
+  let dialogClicked = false;
   for (let i = 0; i < wait / 40; i++) {
     await sleep(40);
+    if (pendingHere()) return { ok: true };
+    if (limitHit()) return limitResult();
     const send = noteSendBtn();
-    if (send) { send.click(); await sleep(120); return { ok: true }; }
-    if (b.isConnected ? snap() !== before : !stillConnect()) return { ok: true }; // buton tepki verdi
+    if (send) { try { send.click(); } catch { return uncertainResult(true); } dialogClicked = true; break; }
   }
-  return { ok: false, why: popupText() };
+  if (!dialogClicked) return uncertainResult(false);
+  for (let i = 0; i < wait / 40; i++) { // gönderden sonra da TAM bu kişinin Beklemede'si beklenir; düğmeye ikinci kez basılmaz
+    await sleep(40);
+    if (pendingHere()) return { ok: true };
+    if (limitHit()) return limitResult();
+  }
+  return uncertainResult(true);
 }
 
 // Kopyadaki kişiyi "Gönderildi" göster: çerçeveyi kaldır, soluklaştır, düğmeyi kilitle
@@ -104,6 +131,15 @@ function markClone(m) {
   m.clone.style.opacity = ".55";
   const cb = [...m.clone.querySelectorAll("button")].find((x) => isConnect(x));
   if (cb) { cb.textContent = "Gönderildi"; cb.disabled = true; }
+}
+
+// Önceden bekleyen davet: kopyada "Beklemede" gösterilir ama bizim gönderdiğimiz gibi SAYILMAZ
+// (m.sent/m.preexisting ayrı bayrakta durur, sayaç ve kayıt değişmez).
+function markClonePending(m) {
+  m.clone.style.boxShadow = "";
+  m.clone.style.opacity = ".55";
+  const cb = [...m.clone.querySelectorAll("button")].find((x) => isConnect(x));
+  if (cb) { cb.textContent = "Beklemede"; cb.disabled = true; }
 }
 
 // Gönderildi: kaydet, kopyayı soluklaştır, sayaçları güncelle
@@ -119,6 +155,7 @@ async function markDone(m) {
 // Bir kişiyi profil sekmesinde gönderir: arka plan sekmeyi açar, sekmedeki eklenti Bağlantı kur + "Not olmadan gönder"i
 // yapar ve sonucu "connectResult" olarak yazar. Burada o sonuç beklenir, bitince sekme kapatılır.
 async function viaProfile(m, id) {
+  if (!m || m.sent || m.uncertain || m.preexisting) return false; // belirsiz/önceden bekleyen gönderim yeniden denenmez
   const url = canonicalProfileUrl(m.url); // TAM profil adresi değilse sekme açılmaz (ad/konum yedeği yok)
   if (!url) return false;
   // Kayıt kartının (kopyanın) Bağlan düğmesinden çözülen sahip bu adresle aynı olmalı; çelişki/belirsizlikte
@@ -129,12 +166,15 @@ async function viaProfile(m, id) {
   await chrome.storage.local.set({ pendingConnect: { url, t: t0, auto: true } });
   const res = await chrome.runtime.sendMessage({ type: "openProfile", url }).catch(() => null);
   if (!res) { console.warn("[Otomatik Bağlan] sekme açılamadı: eklentiyi chrome://extensions sayfasında yeniden yükle"); return false; }
-  let ok = false;
+  let ok = false, result = null;
   for (let i = 0; i < 160 && alive(id); i++) { // en çok ~40 sn
     await sleep(250);
     const { connectResult: r } = await chrome.storage.local.get("connectResult");
-    if (r && sameProfile(r.url, url) && r.t >= t0) { ok = r.ok; break; }
+    if (r && sameProfile(r.url, url) && r.t >= t0) { result = r; ok = r.ok; break; }
   }
+  if (result?.preexisting) { m.preexisting = true; m.why = result.why || "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı"; }
+  else if (result?.uncertain) { m.uncertain = true; m.why = result.why || "Davet sonucu doğrulanamadı; sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et"; }
+  else if (!result) { m.uncertain = true; m.why = "Davet sonucu doğrulanamadı (profil sonucu alınamadı); sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et"; }
   chrome.runtime.sendMessage({ type: "closeTab", tabId: res.tabId }).catch(() => {});
   return ok;
 }
@@ -151,7 +191,7 @@ async function run() {
   let scanning = !scanned; // tarama hâlâ sürüyor mu
   if (scanning) scan(true, id).finally(() => { scanning = false; }); // hata verse de bayrak düşer, yoksa döngü sonsuza dek bekler
   else {
-    if (!marks.some((m) => !m.sent)) return done({ status: "idle", msg: "Gönderilecek kişi yok" });
+    if (!marks.some((m) => !m.sent && !m.uncertain && !m.preexisting)) return done({ status: "idle", msg: "Gönderilecek kişi yok" });
     box.scrollIntoView({ block: "start", behavior: "instant" }); // gönderimi üstteki alandan izle
   }
 
@@ -164,9 +204,11 @@ async function run() {
     if (retry) b.scrollIntoView({ block: "center", behavior: "instant" }); // 2. tur: kartı görünür yapıp yavaşça dene
     const r = await sendOne(b, retry ? 3500 : 2000);
     if (!r.ok) {
-      m.clone.style.boxShadow = "0 0 0 3px #cc1016"; // kırmızı: gitmedi
-      console.warn("[Otomatik Bağlan] gitmedi:", { kişi: m.url, sebep: r.why || "buton tepki vermedi", buton: b.outerHTML.slice(0, 220), gizli: !isVisible(b), pasif: !!(b.disabled || b.getAttribute("aria-disabled")), denemeTuru: retry ? 2 : 1, pencere: dialogInfo() });
-      if (LIMIT.test(r.why)) return "LIMIT";
+      m.clone.style.boxShadow = "0 0 0 3px #cc1016"; // kırmızı: gitmedi/doğrulanamadı
+      console.warn("[Otomatik Bağlan] gitmedi:", { kişi: m.url, sebep: r.why || "buton tepki vermedi", durum: r.preexisting ? "önceden beklemede" : r.uncertain ? "doğrulanamadı" : undefined, buton: b.outerHTML?.slice(0, 220), gizli: !isVisible(b), pasif: !!(b.disabled || b.getAttribute("aria-disabled")), denemeTuru: retry ? 2 : 1, pencere: dialogInfo() });
+      if (r.limit || LIMIT.test(r.why)) return "LIMIT";
+      if (r.preexisting) { m.preexisting = true; m.why = r.why; markClonePending(m); return r.why; }
+      if (r.uncertain) { m.uncertain = true; m.why = r.why; closePopups(); return r.why; }
       closePopups();
       return r.why || "buton tepki vermedi";
     }
@@ -191,7 +233,7 @@ async function run() {
   const tried = new Set();
   let seq = 0; // gönderim sırası numarası
   while (alive(id)) { // 1. tur: hızlı, bulundukça gönder
-    const next = marks.filter((m) => !m.sent && !m.busy && !tried.has(m)).sort((a, b) => b.n - a.n)[0];
+    const next = marks.filter((m) => !m.sent && !m.busy && !m.uncertain && !m.preexisting && !tried.has(m)).sort((a, b) => b.n - a.n)[0];
     if (!next) {
       if (scanning) { await sleep(100); continue; } // tarama yeni kişi bulana kadar bekle
       break; // tarama bitti ve sıra boş
@@ -204,7 +246,7 @@ async function run() {
     if (r === "LIMIT") return stopLimit();
     if (r) {
       failed.push([next, r]);
-      if (r !== "kart sayfada bulunamadı" && ++streak >= 10) { // LinkedIn yanıt vermiyor: ısrar etme, hesabı yorma
+      if (r !== "kart sayfada bulunamadı" && !next.preexisting && ++streak >= 10) { // LinkedIn yanıt vermiyor: ısrar etme, hesabı yorma
         return done({ status: "limit", msg: `Üst üste ${streak} davet gitmedi: ${r.slice(0, 60)}. Biraz bekleyip tekrar dene.` });
       }
     } else streak = 0;
@@ -215,6 +257,7 @@ async function run() {
   if (failed.length) { // 2. tur: sayfada gitmeyenleri (çoğu "not ekle" isteyenler) profil sekmesini KENDİSİ açıp gönderir
     for (const f of [...failed]) {
       if (!alive(id)) break;
+      if (f[0].uncertain || f[0].preexisting) continue; // sonucu belirsiz/önceden bekleyen davet profil sekmesiyle de yeniden denenmez
       const stop = await gate();
       if (stop) return done(stop);
       done({ msg: `Profil sekmesinde gönderiliyor (${failed.length} kişi kaldı)` });
@@ -225,14 +268,17 @@ async function run() {
         markClone(f[0]);
         await refresh();
         pop();
-      } else f[1] = "profil sekmesinde de gitmedi";
+      } else if (f[0].uncertain || f[0].preexisting) f[1] = f[0].why || f[1];
+      else f[1] = "profil sekmesinde de gitmedi";
       await sleep(rand(...GAP));
     }
     if (alive(id)) box.scrollIntoView({ block: "start", behavior: "instant" });
   }
   if (failed.length) console.log("[Otomatik Bağlan] gitmeyen davetler:", failed.map(([m, why]) => m.clone.innerText.split("\n")[1] + " → " + why));
   const sentAny = marks.some((m) => m.sent);
-  const msg = failed.length ? `${failed.length} davet gitmedi: ${failed[0][1].slice(0, 70)}`
+  const uncN = failed.filter(([m]) => m.uncertain).length;
+  const msg = uncN ? `Davet sonucu doğrulanamadı (${uncN} kişi): sayaç artırılmadı, otomatik yeniden denenmedi. LinkedIn'de kontrol et.`
+    : failed.length ? `${failed.length} davet gitmedi: ${failed[0][1].slice(0, 70)}`
     : sentAny ? "Bitti" : "Gönderilecek kişi yok";
   done({ status: "idle", msg });
 }
