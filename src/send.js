@@ -1,23 +1,46 @@
 // --- Gönderim hızı: seri, mola yok. Sadece iki davet arası kısa rastgele bekleme (ms) ---
 const GAP = [450, 1000];
-const SEND_NOTE = /(olmadan|eklemeden) gönder|send without|without a note|^send$|^gönder$/i; // "not ekle" penceresinden notsuz gönder
+// Gönder düğmesi etiketleri: yalnız bu TAM ifadeler sayılır ("... gönder ..." içeren yazı sayılmaz)
+const SEND_LABEL = /^(?:not olmadan gönder|not eklemeden gönder|send without a note|send|gönder)$/i;
+// Davet penceresinin TAM başlıkları (TR/EN). Genel "not ekle"/"add a note" yeterli değil.
+const INVITE_TITLE = /^(?:davetinize not eklensin mi|add a note to your invitation)\??$/i;
+const normText = (s) => (s || "").trim().replace(/\s+/g, " ");
 
-// "Davetinize not eklensin mi?" penceresindeki "Not olmadan gönder" butonu (gölge DOM dahil). Etiketi ve yazısı
-// ayrı ayrı denenir (dile göre biri farklı olabilir). Düğme adından tanıyamazsa pencerenin başlığından tanır.
+// Görünürlük: gerçek tarayıcı API'leri (getComputedStyle + getClientRects); sahte DOM'a düşme yok
+const isVisible = (el) => {
+  if (!el) return false;
+  const cs = getComputedStyle(el);
+  return cs.display !== "none" && cs.visibility !== "hidden" && el.getClientRects().length > 0;
+};
+const isEnabled = (el) => !!el && !el.disabled && el.getAttribute?.("disabled") == null && el.getAttribute?.("aria-disabled") !== "true";
+const btnLabels = (x) => [(x.getAttribute?.("aria-label") || ""), (x.innerText || ""), (x.textContent || "")].map(normText).filter(Boolean);
+
+// Davet penceresi yalnız BAŞLIĞINDAN tanınır: aria-label, aria-labelledby hedefi ya da görünür başlık.
+// Gövde yazısı (mesaj içeriği dahil davet sorusunu içerse bile) ve genel "not ekle"/"add a note" asla yeterli değil.
+const isInviteDialog = (d) => {
+  if (INVITE_TITLE.test(normText(d.getAttribute?.("aria-label")))) return true;
+  const root = d.getRootNode?.() || document;
+  const labelled = (d.getAttribute?.("aria-labelledby") || "").split(/\s+/).filter(Boolean)
+    .map((id) => { const el = root.getElementById?.(id) || document.getElementById?.(id); return normText(el?.innerText || el?.textContent); })
+    .filter(Boolean);
+  if (labelled.some((t) => INVITE_TITLE.test(t)) || INVITE_TITLE.test(labelled.join(" "))) return true;
+  return [...d.querySelectorAll("h1,h2,h3,h4,[role=heading]")].some((h) => isVisible(h) && INVITE_TITLE.test(normText(h.innerText || h.textContent)));
+};
+
+// "Davetinize not eklensin mi?" penceresindeki notsuz gönder düğmesi (gölge DOM dahil).
+// Yalnızca: görünür davet penceresindeki görünür+etkin, etiketi TAM beklenen ifadelerden biri olan düğme.
+// Toplam TAM BİR aday olmalı: güçlü+düz karışımı (ayrı düğmeler) dahil birden çok aday belirsizdir, tıklanmaz: null.
+// Pencere dışı sayfa kontrolleri ve ilgisiz pencereler (mesaj vb.) asla bakılmaz; sondaki düğmeye düşme yok.
 function noteSendBtn() {
-  const asBtn = "button,[role=button]";
+  const hits = [];
   for (const d of deepAll(DIALOGS)) {
-    const btns = [...d.querySelectorAll(asBtn)];
-    const hit = btns.find((x) => SEND_NOTE.test((x.getAttribute("aria-label") || "").trim()) || SEND_NOTE.test((x.innerText || "").trim()));
-    if (hit) return hit;
-    if (/not eklensin mi|add a note/i.test(d.innerText)) { // "Not ekleyin" ve kapatma dışındaki birincil düğme
-      const alt = btns.filter((x) => !/not ekle|add a note|kapat|dismiss|close/i.test((x.getAttribute("aria-label") || "") + " " + (x.innerText || "")));
-      if (alt.length) return alt[alt.length - 1];
+    if (!isVisible(d) || !isInviteDialog(d)) continue;
+    for (const x of d.querySelectorAll("button,[role=button]")) {
+      if (!isVisible(x) || !isEnabled(x)) continue;
+      if (btnLabels(x).some((l) => SEND_LABEL.test(l))) hits.push(x);
     }
   }
-  // Son çare: pencere kapsayıcısını tanıyamadıysak bile, sayfanın herhangi yerinde (gölge dahil) görünür "Not olmadan gönder"
-  const strong = /(olmadan|eklemeden) gönder|send without|without a note/i;
-  return deepAll(asBtn).find((x) => (strong.test(x.getAttribute("aria-label") || "") || strong.test((x.innerText || "").trim())) && x.getClientRects().length > 0) || null; // görünür mü
+  return hits.length === 1 ? hits[0] : null;
 }
 
 // LinkedIn pencereleri ("Davetinize not eklensin mi?" gibi) çoğu zaman GÖLGE DOM içinde çizer (#interop-outlet).
@@ -46,12 +69,14 @@ function dialogInfo() {
     butonlar: d ? [...d.querySelectorAll("button,[role=button]")].map((x) => (x.getAttribute("aria-label") || "") + " | " + (x.innerText || "").trim()) : [],
   };
 }
-// Gitmeyen davetten kalan pencere sonrakileri engellemesin diye kapat
+// Gitmeyen davetten kalan davet penceresini kapat. İlgisiz pencereye dokunma; Escape de basma
+// (en üstteki ilgisiz pencereyi kapatırdı).
 function closePopups() {
   for (const d of deepAll(DIALOGS)) {
-    d.querySelector('[aria-label*="Kapat" i],[aria-label*="Dismiss" i],[aria-label*="Close" i],.artdeco-modal__dismiss')?.click();
+    if (!isVisible(d) || !isInviteDialog(d)) continue;
+    const c = d.querySelector('[aria-label*="Kapat" i],[aria-label*="Dismiss" i],[aria-label*="Close" i],.artdeco-modal__dismiss');
+    if (c && isVisible(c) && isEnabled(c)) c.click();
   }
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 }
 
 
@@ -140,7 +165,7 @@ async function run() {
     const r = await sendOne(b, retry ? 3500 : 2000);
     if (!r.ok) {
       m.clone.style.boxShadow = "0 0 0 3px #cc1016"; // kırmızı: gitmedi
-      console.warn("[Otomatik Bağlan] gitmedi:", { kişi: m.url, sebep: r.why || "buton tepki vermedi", buton: b.outerHTML.slice(0, 220), gizli: b.offsetParent === null, pasif: !!(b.disabled || b.getAttribute("aria-disabled")), denemeTuru: retry ? 2 : 1, pencere: dialogInfo() });
+      console.warn("[Otomatik Bağlan] gitmedi:", { kişi: m.url, sebep: r.why || "buton tepki vermedi", buton: b.outerHTML.slice(0, 220), gizli: !isVisible(b), pasif: !!(b.disabled || b.getAttribute("aria-disabled")), denemeTuru: retry ? 2 : 1, pencere: dialogInfo() });
       if (LIMIT.test(r.why)) return "LIMIT";
       closePopups();
       return r.why || "buton tepki vermedi";
