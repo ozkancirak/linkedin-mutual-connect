@@ -61,6 +61,7 @@ root.innerHTML = `
   .seg button{all:unset;box-sizing:border-box;position:relative;z-index:1;height:32px;text-align:center;line-height:32px;font-size:13px;font-weight:600;
     color:var(--muted);cursor:pointer;transition:color .2s}
   .seg button.on{color:#fff}
+  .seg button:disabled{cursor:not-allowed;opacity:.55} /* çalışırken kilitli: pasif görünsün */
   /* Çalışıyor göstergesi: halka döner (sade) */
   @keyframes rot{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
   .running .ring svg{animation:rot 1.1s linear infinite}
@@ -150,7 +151,10 @@ function render() {
   hint.innerHTML = info();
   if (s.msg) hint.prepend(s.msg, document.createElement("br")); // düz metin: HTML olarak yorumlanmasın
   $("seg").className = "seg " + (s.dry ? "scan" : "send");
-  root.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", (b.dataset.mode === "scan") === s.dry));
+  root.querySelectorAll("[data-mode]").forEach((b) => {
+    b.classList.toggle("on", (b.dataset.mode === "scan") === s.dry);
+    b.disabled = s.status === "running"; // çalışırken mod değişmesin (adımlar gibi kilitli)
+  });
   $("go").textContent = s.status === "running" ? "Durdur" : s.dry ? "Taramayı başlat" : "Başlat ve gönder";
   root.querySelectorAll(".step button,.step input").forEach((x) => (x.disabled = s.status === "running")); // çalışırken min/limit değişmesin
 }

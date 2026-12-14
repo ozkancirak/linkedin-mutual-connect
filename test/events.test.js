@@ -97,6 +97,18 @@ test("pagehide idle iken: tur numarası/token değişmez, yalnız profil sekmesi
   assert.equal(h.closed(), 1);
 });
 
+test("çalışırken mod tıklaması modu değiştirmez, durunca değiştirir", () => {
+  const h = loadEvents({ status: "running" }); // s.dry=false (send)
+  const scanBtn = { id: "", dataset: { mode: "scan" } };
+  h.handlers.click({ target: { closest: () => scanBtn } });
+  assert.equal(h.s.dry, false); // çalışan turda geçilemez
+  assert.equal(h.store.dry, undefined);
+  h.s.status = "idle";
+  h.handlers.click({ target: { closest: () => scanBtn } });
+  assert.equal(h.s.dry, true);
+  assert.equal(h.store.dry, true);
+});
+
 test("Durdur düğmesi stopRun(): cancelledRun token'ı yazılır, durum idle olur", () => {
   const h = loadEvents({ profileToken: "tokBtn" });
   const goBtn = { id: "go", dataset: {} };

@@ -37,7 +37,7 @@ const loadPanel = () => {
   const els = {};
   const el = () => {
     const e = {
-      style: {}, children: [], textContent: "", value: "", className: "", disabled: false, title: "",
+      style: {}, children: [], textContent: "", value: "", className: "", disabled: false, title: "", dataset: {},
       offsetHeight: 400,
       classList: { toggle() {} },
       getBoundingClientRect: () => ({ height: 44, top: 100, bottom: 144 }),
@@ -52,11 +52,12 @@ const loadPanel = () => {
     });
     return e;
   };
+  const modes = ["scan", "send"].map((mode) => { const b = el(); b.dataset.mode = mode; return b; });
   const root = {
     activeElement: null,
     querySelector: () => el(),
     getElementById: (id) => els[id] || (els[id] = el()),
-    querySelectorAll: () => [],
+    querySelectorAll: (sel) => (sel === "[data-mode]" ? modes : []),
   };
   const host = { style: {}, attachShadow: () => root };
   const document = {
@@ -69,8 +70,21 @@ const loadPanel = () => {
     chrome: { runtime: { getManifest: () => ({ version: "test" }) } },
     document, console, innerHeight: 900,
   });
-  return { s, set, els };
+  return { s, set, els, modes };
 };
+
+test("çalışırken mod düğmeleri disabled, durunca tekrar etkin", () => {
+  const { set, modes } = loadPanel();
+  assert.equal(modes.length, 2);
+  set({ status: "idle" });
+  assert.deepEqual(modes.map((b) => b.disabled), [false, false]);
+  set({ status: "running" });
+  assert.deepEqual(modes.map((b) => b.disabled), [true, true]);
+  set({ status: "idle" });
+  assert.deepEqual(modes.map((b) => b.disabled), [false, false]);
+  assert.match(source, /\.seg button:disabled\{[^}]*cursor:not-allowed/);
+  assert.match(source, /\.seg button:disabled\{[^}]*opacity:/);
+});
 
 test("uzun hata mesajında hap etiketi tam metni title olarak taşır", () => {
   const { set, els } = loadPanel();
