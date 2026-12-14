@@ -1,14 +1,18 @@
 // --- Olaylar ---
 let dragged = false;
+function stopRun() {
+  runId++; // çalışan döngüler bir sonraki adımda kendiliğinden çıkar, durumu bir daha ezmez
+  if (profileToken) chrome.storage.local.set({ cancelledRun: profileToken }); // açık otomatik profil işi de tıklamadan önce iptali görsün (elle açılan işte run yok, etkilenmez)
+  closeProfileTab?.();
+  set({ status: "idle", msg: "Durduruldu" });
+}
 root.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.id === "pill") return dragged ? (dragged = false) : set({ open: !s.open });
   if (t.id === "go") {
     if (s.status !== "running") return s.dry ? scan() : run();
-    runId++; // çalışan döngüler bir sonraki adımda kendiliğinden çıkar, durumu bir daha ezmez
-    if (profileToken) chrome.storage.local.set({ cancelledRun: profileToken }); // açık otomatik profil işi de tıklamadan önce iptali görsün (elle açılan işte run yok, etkilenmez)
-    return set({ status: "idle", msg: "Durduruldu" });
+    return stopRun();
   }
   if (t.dataset.mode) {
     if (s.status === "running") return; // çalışırken mod değişmesin
@@ -71,7 +75,14 @@ root.addEventListener("pointerup", () => {
 
 // --- Sayfa takibi: sadece /mynetwork/ altında görün. Sayfa açılınca kendiliğinden hiçbir şey başlamaz. ---
 // LinkedIn bir SPA: sayfa yenilenmeden adres değişir, o yüzden adresi izliyoruz.
-let lastPath = "";
+let lastPath = location.pathname;
+function leavePage() {
+  armed = false;
+  scanned = false;
+  if (s.status === "running") stopRun();
+  else closeProfileTab?.();
+}
+addEventListener("pagehide", leavePage);
 setInterval(() => { // LinkedIn içeriği yeniden çizerken üstteki alanı silebilir, silinirse geri koy
   if (box && !box.isConnected && marks.length && onGrow()) {
     const f = firstConnect();
@@ -81,9 +92,9 @@ setInterval(() => { // LinkedIn içeriği yeniden çizerken üstteki alanı sile
 setInterval(() => {
   if (location.pathname === lastPath) return;
   lastPath = location.pathname;
+  leavePage(); // sayfadan çıkınca çalışan tur da durur; panel alanını gizler, armed kapanır, tekrar "Taramayı başlat" gerekir
   const on = onGrow();
   host.style.display = on ? "" : "none";
-  if (!on) armed = false; // sayfadan çıkınca izleme kapanır, tekrar "Taramayı başlat" gerekir
-  else restoreWhenReady(); // kayıtlı kişileri geri koy (tarama yapmaz)
+  if (on) restoreWhenReady(); // kayıtlı kişileri geri koy (tarama yapmaz)
 }, 1000);
 

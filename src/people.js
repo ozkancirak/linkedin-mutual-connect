@@ -160,8 +160,9 @@ function wire(entry) {
     }
     const b = liveBtnFor(entry);
     if (b) {
+      const page = location.pathname;
       cb.textContent = "Gönderiliyor…";
-      const r = await sendOne(b, 3000); // not penceresi çıkarsa notsuz gönderir
+      const r = await sendOne(b, 3000, () => location.pathname === page); // not penceresi çıkarsa notsuz gönderir; sayfadan ayrılınca tıklama durur
       entry.busy = false;
       if (r.ok) {
         entry.sent = true;
@@ -328,10 +329,11 @@ new MutationObserver(() => {
 }).observe(document.body, { childList: true, subtree: true });
 
 // Kaydırdıktan sonra yeni buton ya da yeni yükseklik gelene kadar bekler (en fazla ms). Geldiyse hemen true döner.
-async function waitGrow(n0, h0, ms, id) {
+async function waitGrow(n0, h0, ms, active) {
   const count = () => [...document.querySelectorAll("button")].filter((b) => isConnect(b) && !box?.contains(b)).length;
-  for (const t0 = Date.now(); Date.now() - t0 < ms && alive(id); ) {
+  for (const t0 = Date.now(); Date.now() - t0 < ms && active(); ) {
     await sleep(50);
+    if (!active()) break;
     if (count() > n0 || document.documentElement.scrollHeight > h0) { await sleep(80); return true; } // gelenler otursun
   }
   return false;
@@ -343,13 +345,15 @@ let scanned = false; // sayfa sonuna kadar tarandı mı? Tarandıysa "Bul ve gö
 // keep=true: bitince durumu "running" bırakır (arkasından gönderme sürecek). Doğal bittiyse true döner.
 // id: bu turun numarası. Gönderme döngüsü kendi numarasını verir, tek başına başlatılınca yenisi alınır.
 async function scan(keep, id = ++runId) {
+  const page = location.pathname;
+  const active = () => alive(id) && onGrow() && location.pathname === page;
   armed = true;
   set({ status: "running", msg: "" });
   // Durma ölçütü "yeni uygun kişi çıkmadı" DEĞİL, "sayfa artık uzamıyor ve yeni buton gelmiyor":
   // çoğu kartta ortak bağlantı yok, o yüzden eşleşme sayısına bakmak erken bırakıyordu.
   let idle = 0, crashed = false;
   try {
-    for (let step = 0; alive(id) && idle < 3 && step < 150; step++) { // 150 tur: ne olur ne olmaz üst sınır
+    for (let step = 0; active() && idle < 3 && step < 150; step++) { // 150 tur: ne olur ne olmaz üst sınır
       scanOnce();
       const btns = [...document.querySelectorAll("button")].filter((b) => isConnect(b) && !box?.contains(b));
       const n0 = btns.length, h0 = document.documentElement.scrollHeight;
@@ -359,8 +363,8 @@ async function scan(keep, id = ++runId) {
       last?.scrollIntoView({ block: "start", behavior: "instant" });
       // Son kart yerinden oynamadıysa zaten sayfanın dibindeyiz: uzun bekleme, kısa kontrol yap
       const moved = last ? Math.abs(last.getBoundingClientRect().top - top0) > 2 : true;
-      const grew = await waitGrow(n0, h0, moved ? 3000 : 1200, id); // yeni kartlar gelir gelmez devam et, sabit bekleme yok
-      if (!alive(id)) break; // beklerken Durdur: bayat tarama kayda/duruma dokunmasın
+      const grew = await waitGrow(n0, h0, moved ? 3000 : 1200, active); // yeni kartlar gelir gelmez devam et, sabit bekleme yok
+      if (!active()) break; // beklerken Durdur: bayat tarama kayda/duruma dokunmasın
       scanOnce();
       idle = grew ? 0 : idle + 1; // 3 kez (yaklaşık 9 sn) üst üste yeni bir şey gelmezse bitti
     }
@@ -368,11 +372,12 @@ async function scan(keep, id = ++runId) {
     crashed = true;
     console.error("[Otomatik Bağlan] tarama hatası", e);
   }
-  const completed = !crashed && alive(id); // Durdur'a basılmadan ve hata vermeden doğal olarak bitti
+  const completed = !crashed && active(); // Durdur'a basılmadan ve hata vermeden doğal olarak bitti
   if (completed) scanned = true;
   console.table(marks.map((m) => ({ ad: m.clone.innerText.split("\n")[0], ortak: m.n })));
   if (keep) return completed;
   if (id !== runId) return; // Durdur'a basıldı (ya da yeni tur başladı): durumu o taraf zaten ayarladı, ezme
+  if (location.pathname !== page) return; // sayfa takibi durumu güncelleyecek
   if (marks.length) box.scrollIntoView({ behavior: "smooth", block: "start" }); // üstteki alana kendisi kaydırır
   set({
     status: "idle",

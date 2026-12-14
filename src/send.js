@@ -207,6 +207,8 @@ async function viaProfile(m, id) {
 // taramanın bitmesi beklenmez. Gönderen hep o an bulunanlar arasında ortağı en çok olanı seçer.
 async function run() {
   const id = ++runId;
+  const page = location.pathname;
+  const active = () => alive(id) && onGrow() && location.pathname === page;
   // Durumu sadece bu tur hâlâ güncelse yaz: Durdur'a basılmış eski tur, yeni turun durumunu ezmesin
   const done = (o) => id === runId && set(o);
   set({ status: "running", msg: "" });
@@ -224,7 +226,7 @@ async function run() {
     if (!scanning) m.clone.scrollIntoView({ block: "nearest", behavior: "smooth" }); // tarama sürerken sayfayı oynatma
     m.clone.style.boxShadow = "0 0 0 3px #057642"; // şu an gönderilen
     if (retry) b.scrollIntoView({ block: "center", behavior: "instant" }); // 2. tur: kartı görünür yapıp yavaşça dene
-    const r = await sendOne(b, retry ? 3500 : 2000, () => alive(id));
+    const r = await sendOne(b, retry ? 3500 : 2000, () => active());
     if (r.cancelled) { m.clone.style.boxShadow = ""; closePopups(); return "CANCELLED"; } // Durdur: başarısız da sayılmaz; onaysız açık davet penceresi kapatılır, yeni tur yeniden deneyebilir
     if (!r.ok) {
       m.clone.style.boxShadow = "0 0 0 3px #cc1016"; // kırmızı: gitmedi/doğrulanamadı
@@ -255,14 +257,14 @@ async function run() {
   let streak = 0; // üst üste gitmeyen davet sayısı
   const tried = new Set();
   let seq = 0; // gönderim sırası numarası
-  while (alive(id)) { // 1. tur: hızlı, bulundukça gönder
+  while (active()) { // 1. tur: hızlı, bulundukça gönder
     const next = marks.filter((m) => !m.sent && !m.busy && !m.uncertain && !m.preexisting && !tried.has(m)).sort((a, b) => b.n - a.n)[0];
     if (!next) {
       if (scanning) { await sleep(100); continue; } // tarama yeni kişi bulana kadar bekle
       break; // tarama bitti ve sıra boş
     }
     const stop = await gate();
-    if (!alive(id)) return; // gate beklerken Durdur: tıklama yok, durum zaten ayarlandı
+    if (!active()) return; // gate beklerken Durdur: tıklama yok, durum zaten ayarlandı
     if (stop) { scanning = false; return done(stop); }
     tried.add(next);
     if (next.badge) next.badge.textContent = `#${++seq} · ${next.n} ortak`; // gönderim sırası kartta görünsün
@@ -277,14 +279,14 @@ async function run() {
     } else streak = 0;
     await sleep(rand(...GAP)); // sıradakine geç
   }
-  if (!alive(id)) return; // Durdur'a basıldı: durumu o taraf zaten ayarladı
+  if (!active()) return; // Durdur'a basıldı: durumu o taraf zaten ayarladı
 
   if (failed.length) { // 2. tur: sayfada gitmeyenleri (çoğu "not ekle" isteyenler) profil sekmesini KENDİSİ açıp gönderir
     for (const f of [...failed]) {
-      if (!alive(id)) break;
+      if (!active()) break;
       if (f[0].uncertain || f[0].preexisting) continue; // sonucu belirsiz/önceden bekleyen davet profil sekmesiyle de yeniden denenmez
       const stop = await gate();
-      if (!alive(id)) break; // gate beklerken Durdur: profil sekmesi açma
+      if (!active()) break; // gate beklerken Durdur: profil sekmesi açma
       if (stop) return done(stop);
       done({ msg: `Profil sekmesinde gönderiliyor (${failed.length} kişi kaldı)` });
       const ok = await viaProfile(f[0], id);
@@ -296,12 +298,13 @@ async function run() {
         pop();
       } else if (f[0].uncertain || f[0].preexisting) f[1] = f[0].why || f[1];
       else f[1] = "profil sekmesinde de gitmedi";
-      if (!alive(id)) break; // iptal sonrası bekletme; onaylı gönderim yukarıda zaten sayıldı
+      if (!active()) break; // iptal sonrası bekletme; onaylı gönderim yukarıda zaten sayıldı
       await sleep(rand(...GAP));
     }
-    if (alive(id)) box.scrollIntoView({ block: "start", behavior: "instant" });
+    if (active()) box.scrollIntoView({ block: "start", behavior: "instant" });
   }
   if (failed.length) console.log("[Otomatik Bağlan] gitmeyen davetler:", failed.map(([m, why]) => m.clone.innerText.split("\n")[1] + " → " + why));
+  if (location.pathname !== page) return; // sayfa takibi durumu güncelleyecek
   const sentAny = marks.some((m) => m.sent);
   const uncN = failed.filter(([m]) => m.uncertain).length;
   const msg = uncN ? `Davet sonucu doğrulanamadı (${uncN} kişi): sayaç artırılmadı, otomatik yeniden denenmedi. LinkedIn'de kontrol et.`

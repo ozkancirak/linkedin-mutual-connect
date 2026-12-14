@@ -83,6 +83,7 @@ const load = (...cards) => {
   };
   const api = vm.runInNewContext(combined, {
     document, MutationObserver, URL, console, chrome,
+    location: { pathname: "/mynetwork/grow/" }, // wire() tıklama anındaki yolu sabitler; tarayıcıda her zaman var
     alive: () => true, refresh: async () => {}, getComputedStyle: () => ({ display: "block", visibility: "visible" }),
     setTimeout, clearTimeout, window: { open: (u) => windowOpened.push(u) },
   });
