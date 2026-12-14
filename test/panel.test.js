@@ -30,3 +30,75 @@ test("Panel davet planında günlük ve haftalık kalan hakkı gözetir", () => 
   marks.forEach((m) => { m.sent = true; });
   assert.match(info(), /Gönderilecek kişi kalmadı/);
 });
+
+// render()'ı uçtan uca çalıştıracak en küçük sahte DOM (counters.test.js deseni):
+// prepend(string), gerçek DOM'daki gibi string'i metin düğümüne çevirir.
+const loadPanel = () => {
+  const els = {};
+  const el = () => {
+    const e = {
+      style: {}, children: [], textContent: "", value: "", className: "", disabled: false, title: "",
+      offsetHeight: 400,
+      classList: { toggle() {} },
+      getBoundingClientRect: () => ({ height: 44, top: 100, bottom: 144 }),
+      prepend(...nodes) {
+        e.children.unshift(...nodes.map((n) => (typeof n === "string" ? { nodeType: 3, textContent: n } : n)));
+      },
+    };
+    let html = "";
+    Object.defineProperty(e, "innerHTML", {
+      get: () => html,
+      set: (v) => { html = v; e.children = []; }, // gerçek DOM: innerHTML ataması çocukları değiştirir
+    });
+    return e;
+  };
+  const root = {
+    activeElement: null,
+    querySelector: () => el(),
+    getElementById: (id) => els[id] || (els[id] = el()),
+    querySelectorAll: () => [],
+  };
+  const host = { style: {}, attachShadow: () => root };
+  const document = {
+    createElement: (t) => (t === "br" ? { tagName: "BR" } : host),
+    body: { append() {} },
+  };
+  const { s, set } = vm.runInNewContext(source + "\n;({ s, set })", {
+    marks: [],
+    location: { pathname: "/mynetwork/" },
+    chrome: { runtime: { getManifest: () => ({ version: "test" }) } },
+    document, console, innerHeight: 900,
+  });
+  return { s, set, els };
+};
+
+test("uzun hata mesajında hap etiketi tam metni title olarak taşır", () => {
+  const { set, els } = loadPanel();
+  const long = "Üst üste 10 davet gitmedi: Davet e-posta doğrulaması istiyor. Biraz bekleyip tekrar dene.";
+  set({ msg: long });
+  assert.equal(els.tag.textContent, long);
+  assert.equal(els.tag.title, long);
+});
+
+test("mesaj boşalınca title temizlenir ve ipucu eski mesajı tutmaz", () => {
+  const { set, els } = loadPanel();
+  set({ msg: "Günlük limite ulaşıldı" });
+  assert.equal(els.tag.title, "Günlük limite ulaşıldı");
+  set({ msg: "" });
+  assert.equal(els.tag.title, "");
+  assert.equal(els.tag.textContent, ""); // dry + bulunamayan kişi yok: yedek boş
+  assert.deepEqual(els.hint.children, []);
+});
+
+test("HTML içeren mesaj innerHTML'e değil düz metin olarak işlenir", () => {
+  const { set, els } = loadPanel();
+  const evil = '<img src=x onerror="alert(1)"><b>Hata &amp; uyarı</b>';
+  set({ msg: evil });
+  assert.equal(els.tag.textContent, evil);
+  assert.equal(els.tag.title, evil);
+  assert.ok(!els.hint.innerHTML.includes(evil));
+  assert.ok(!els.hint.innerHTML.includes("<img"));
+  assert.equal(els.hint.children[0].nodeType, 3); // metin düğümü: ayrıştırılmış etiket değil
+  assert.equal(els.hint.children[0].textContent, evil);
+  assert.equal(els.hint.children[1].tagName, "BR");
+});

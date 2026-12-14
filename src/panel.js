@@ -143,10 +143,12 @@ function render() {
   $("wk").textContent = `${s.week}/${WEEK_CAP}`;
   $("bar").style.width = `${Math.min(100, (s.week / WEEK_CAP) * 100)}%`;
   // Yazı sadece önemli durumlarda (limit, hata, gönderim) çıkar. Tarama sayıları halkada.
-  $("tag").textContent = s.msg || (s.dry ? (s.found ? `${s.found} kişi` : "") : `${s.today}/${s.cap}`);
-  $("hint").innerHTML =
-    (s.msg ? s.msg + "<br>" : "") +
-    info();
+  const tag = $("tag");
+  tag.textContent = s.msg || (s.dry ? (s.found ? `${s.found} kişi` : "") : `${s.today}/${s.cap}`);
+  tag.title = s.msg || ""; // hapta kesilen uzun mesajı üzerine gelince tam göster
+  const hint = $("hint");
+  hint.innerHTML = info();
+  if (s.msg) hint.prepend(s.msg, document.createElement("br")); // düz metin: HTML olarak yorumlanmasın
   $("seg").className = "seg " + (s.dry ? "scan" : "send");
   root.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", (b.dataset.mode === "scan") === s.dry));
   $("go").textContent = s.status === "running" ? "Durdur" : s.dry ? "Taramayı başlat" : "Başlat ve gönder";
