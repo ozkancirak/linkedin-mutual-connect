@@ -21,10 +21,19 @@ const loadEvents = ({ pathname = "/mynetwork/grow/", status = "running", profile
   const store = {};
   const location = { pathname };
   const s = { status, dry: false, msg: "", open: false, min: 10, cap: 15 };
-  const host = { style: {} };
+  let vw = 1000, vh = 800; // sahte pencere boyutu; setViewport ile küçültülür
+  const host = {
+    style: {},
+    getBoundingClientRect() { // style.left/bottom'dan türetilen 296x44 hap dikdörtgeni
+      const left = host.style.left ? parseFloat(host.style.left) || 0 : vw / 2 - 148;
+      const b = host.style.bottom ? parseFloat(host.style.bottom) || 0 : 20;
+      return { left, top: vh - b - 44, right: left + 296, bottom: vh - b, width: 296, height: 44 };
+    },
+  };
   let closed = 0, restored = 0;
   const context = {
     location, host, s, runId: 4, armed: true, scanned: true, profileToken,
+    get innerWidth() { return vw; }, get innerHeight() { return vh; },
     root: { addEventListener: (type, fn) => { handlers[type] = fn; } },
     addEventListener: (type, fn) => { pageHandlers[type] = fn; },
     setInterval: (fn) => timers.push(fn),
@@ -42,9 +51,11 @@ const loadEvents = ({ pathname = "/mynetwork/grow/", status = "running", profile
       },
     },
   };
-  vm.runInNewContext(eventsSrc, context);
+  const api = vm.runInNewContext(eventsSrc + "\n;({ moveTo, clampPos })", context);
   return {
     context, timers, handlers, pageHandlers, store, location, s, host,
+    moveTo: api.moveTo, clampPos: api.clampPos,
+    setViewport: (w, h) => { vw = w; vh = h; },
     closed: () => closed, restored: () => restored,
   };
 };
@@ -290,4 +301,68 @@ test("otomatik tur: doğrulanamayan davette hata nedeni kartta role=status ile g
   assert.equal(clone.b.textContent, "Connect"); // kopya düğmesinin yazısı değişmez: neden ayrı metinde durur
   assert.match(h.s.msg, /doğrulanamadı/); // panel mesajı da korunur
   assert.deepEqual(h.store.sent, []); // sayaç artmadı
+});
+
+// ---------- C) Panelin ekran sınırlarında tutulması ----------
+// Sahte pencere 1000x800, hap 296x44: izinli l ∈ [0,704], b ∈ [0,740] (üstte 16px pay).
+test("kayıtlı taşan konum yüklenirken sınır içine çekilir (sağ/sol/üst/alt)", () => {
+  const h = loadEvents();
+  const restored = (l, b) => { h.moveTo(l, b); return [h.host.style.left, h.host.style.bottom]; }; // profile.js kaydı böyle geri yükler
+  assert.deepEqual(restored(1500, 20), ["704px", "20px"]); // sağdan taşan
+  assert.deepEqual(restored(-50, 20), ["0px", "20px"]); // soldan taşan
+  assert.deepEqual(restored(100, 900), ["100px", "740px"]); // üstten taşan (bottom büyük)
+  assert.deepEqual(restored(100, -30), ["100px", "0px"]); // alttan taşan
+  assert.deepEqual(restored(100, 100), ["100px", "100px"]); // sınır içinde: aynen
+  assert.deepEqual(restored(undefined, "x"), ["0px", "0px"]); // bozuk kayıt NaN bırakmaz
+  h.setViewport(200, 50); // pencereden küçük hap
+  assert.deepEqual(restored(500, 500), ["0px", "0px"]);
+});
+
+test("pencere küçülünce sağ/üst taşan panel sınır içine çekilir, düzeltilmiş konum kaydedilir", () => {
+  const h = loadEvents();
+  h.moveTo(700, 700); // 1000x800'de sınır içinde
+  h.setViewport(600, 400);
+  assert.equal(typeof h.pageHandlers.resize, "function");
+  h.pageHandlers.resize();
+  assert.equal(h.host.style.left, "304px"); // 600-296
+  assert.equal(h.host.style.bottom, "340px"); // 400-44-16
+  assert.deepEqual({ ...h.store.pos }, { l: 304, b: 340 }); // sonraki yüklemede de sınır içinde başlasın
+});
+
+test("pencere küçülünce sol/alt taşan panel sınır içine çekilir", () => {
+  const h = loadEvents();
+  h.host.style.left = "-40px";
+  h.host.style.bottom = "-10px";
+  h.pageHandlers.resize();
+  assert.equal(h.host.style.left, "0px");
+  assert.equal(h.host.style.bottom, "0px");
+  assert.deepEqual({ ...h.store.pos }, { l: 0, b: 0 });
+});
+
+test("sınır içindeki panel resize'da yerinde kalır; ortalanmış varsayılan hiç sürüklenmeden korunur", () => {
+  const h = loadEvents();
+  h.moveTo(100, 100);
+  h.setViewport(800, 600);
+  h.pageHandlers.resize();
+  assert.equal(h.host.style.left, "100px");
+  assert.equal(h.host.style.bottom, "100px");
+  assert.equal(h.store.pos, undefined);
+
+  const fresh = loadEvents();
+  fresh.setViewport(600, 400); // ortalanmış hap hâlâ sınır içinde
+  fresh.pageHandlers.resize();
+  assert.equal(fresh.host.style.left, undefined); // CSS ortalaması bozulmaz
+  assert.equal(fresh.store.pos, undefined);
+});
+
+test("sürükleme ekran dışına taşamaz, bırakınca kaydedilen konum sınır içinde olur", () => {
+  const h = loadEvents();
+  const pill = { setPointerCapture() {} };
+  const target = { closest: (sel) => (sel === "#pill" ? pill : null) };
+  h.handlers.pointerdown({ target, clientX: 200, clientY: 700, pointerId: 1 });
+  h.handlers.pointermove({ clientX: 2000, clientY: -500 }); // sağa ve yukarı, çok öteye
+  assert.equal(h.host.style.left, "704px");
+  assert.equal(h.host.style.bottom, "740px");
+  h.handlers.pointerup({});
+  assert.deepEqual({ ...h.store.pos }, { l: 704, b: 740 });
 });

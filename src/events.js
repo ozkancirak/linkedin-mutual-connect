@@ -41,12 +41,34 @@ root.addEventListener("change", (e) => {
 for (const ev of ["keydown", "keyup", "keypress"]) root.addEventListener(ev, (e) => e.stopPropagation());
 
 // Hapı sürükleyerek istediğin yere taşı (konum hatırlanır)
+// Konum hap boyutuna göre ekran içinde sıkıştırılır: pencere küçülünce ya da kayıtlı konum
+// yeni boyuta uymayınca hap ekran dışında kaybolmaz. Boyut bilinemezse panel/hap varsayılanları.
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const moveTo = (l, b) => {
-  host.style.transform = "none";
-  host.style.left = clamp(l, 0, innerWidth - 296) + "px";
-  host.style.bottom = clamp(b, 0, innerHeight - 60) + "px";
+const clampPos = (l, b) => {
+  const r = host.getBoundingClientRect?.();
+  const w = r?.width || 296, h = r?.height || 44;
+  const n = (v) => (Number.isFinite(+v) ? +v : 0);
+  return {
+    l: clamp(n(l), 0, Math.max(0, innerWidth - w)),
+    b: clamp(n(b), 0, Math.max(0, innerHeight - h - 16)),
+  };
 };
+const moveTo = (l, b) => {
+  const p = clampPos(l, b);
+  host.style.transform = "none";
+  host.style.left = p.l + "px";
+  host.style.bottom = p.b + "px";
+  return p;
+};
+// Pencere küçülürse hapı sınır içine çek; sınırdaysa dokunma (ortalanmış varsayılan korunsun).
+function keepInViewport() {
+  const r = host.getBoundingClientRect?.();
+  if (!r?.width && !r?.height) return;
+  const right = r.right ?? r.left + r.width, bottom = r.bottom ?? r.top + r.height;
+  if (r.left >= 0 && r.top >= 0 && right <= innerWidth && bottom <= innerHeight) return;
+  chrome.storage.local.set({ pos: moveTo(r.left, innerHeight - bottom) });
+}
+addEventListener("resize", keepInViewport);
 let drag = null;
 root.addEventListener("pointerdown", (e) => {
   const pill = e.target.closest("#pill");
@@ -95,6 +117,6 @@ setInterval(() => {
   leavePage(); // sayfadan çıkınca çalışan tur da durur; panel alanını gizler, armed kapanır, tekrar "Taramayı başlat" gerekir
   const on = onGrow();
   host.style.display = on ? "" : "none";
-  if (on) restoreWhenReady(); // kayıtlı kişileri geri koy (tarama yapmaz)
+  if (on) { keepInViewport(); restoreWhenReady(); } // kayıtlı kişileri geri koy (tarama yapmaz); gizliyken küçülen pencerede ekran dışına taşma giderilir
 }, 1000);
 
