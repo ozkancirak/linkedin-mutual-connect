@@ -148,58 +148,70 @@ function wire(entry) {
     if (entry.busy || entry.sent || entry.uncertain || entry.preexisting) return; // çift tıklama / belirsiz ya da önceden bekleyen gönderimi tekrarlama
     entry.busy = true; // limit denetimi (refresh) beklerken ikinci tıklama da göndermesin
     clearInviteFailure(entry); // yeni deneme: önceki hata metni temizlenir (başarısızsa yenisi gösterilir)
-    await refresh(); // sayaçlar bayat olmasın: günlük/haftalık limit tazelenerek denetlenir
-    const msg = limitMsg(typeof s !== "undefined" ? s : null);
-    if (msg) { // limit dolu: Bağlan'a basılmaz, profil sekmesi açılmaz, sayaç artmaz; kart + panel bildirir, düğme yeniden denenebilir kalır
-      entry.busy = false;
-      entry.why = msg;
-      cb.title = msg;
-      cb.textContent = "Limit doldu";
-      showInviteFailure(entry, msg);
-      entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
-      if (typeof set === "function") set({ msg });
-      return;
-    }
-    const b = liveBtnFor(entry);
-    if (b) {
-      const page = location.pathname;
-      cb.textContent = "Gönderiliyor…";
-      const r = await sendOne(b, 3000, () => location.pathname === page); // not penceresi çıkarsa notsuz gönderir; sayfadan ayrılınca tıklama durur
-      entry.busy = false;
-      if (r.ok) {
-        entry.sent = true;
-        markSentUrl(entry.url);
-        await recordSent();
-        refresh();
-        cb.textContent = "Gönderildi";
-        cb.disabled = true;
-      } else if (r.preexisting) {
-        entry.preexisting = true;
-        entry.why = r.why;
-        showInviteFailure(entry, r); // önce neden, sonra "Beklemede" hâli (çerçeve/soluklaştırma temizlenir)
-        markClonePending(entry); // sayılmaz/kaydedilmez: davet zaten önceden bekliyordu
-      } else if (r.uncertain) {
-        entry.uncertain = true;
-        entry.why = r.why;
-        cb.textContent = "Doğrulanamadı";
-        cb.disabled = true;
-        cb.title = r.why;
+    // refresh + limit denetimi + gönderim + recordSent sekmeler arası tek işlem (bkz. core.js withInviteLock):
+    // başka sekme gönderiyorsa hiçbiri çalışmaz; kart + panelde "başka davet işleniyor" bildirilir.
+    const result = await withInviteLock(async () => {
+      await refresh(); // sayaçlar bayat olmasın: günlük/haftalık limit tazelenerek denetlenir
+      const msg = limitMsg(typeof s !== "undefined" ? s : null);
+      if (msg) { // limit dolu: Bağlan'a basılmaz, profil sekmesi açılmaz, sayaç artmaz; kart + panel bildirir, düğme yeniden denenebilir kalır
+        entry.busy = false;
+        entry.why = msg;
+        cb.title = msg;
+        cb.textContent = "Limit doldu";
+        showInviteFailure(entry, msg);
         entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
-        showInviteFailure(entry, r);
-      } else {
-        cb.textContent = "Tekrar dene"; // gitmedi: açık kalan pencereyi elle halledebilirsin
-        entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
-        entry.why = r.why;
-        showInviteFailure(entry, r); // iptal sonucunu helper eler: karta sahte hata yazılmaz
+        if (typeof set === "function") set({ msg });
+        return;
       }
-    } else {
-      const url = canonicalProfileUrl(entry.url); // adres TAM profil değilse hiçbir şey yapma (ad yedeği yok)
-      if (!url) { entry.busy = false; return; }
-      const pk = pendingKey(url); // yalnız bu profilin anahtarı: başka profilin bekleyen kaydı ezilmez
-      chrome.storage.local.set({ [pk]: { url, t: Date.now() } });
-      window.open(url, "_blank");
+      const b = liveBtnFor(entry);
+      if (b) {
+        const page = location.pathname;
+        cb.textContent = "Gönderiliyor…";
+        const r = await sendOne(b, 3000, () => location.pathname === page); // not penceresi çıkarsa notsuz gönderir; sayfadan ayrılınca tıklama durur
+        entry.busy = false;
+        if (r.ok) {
+          entry.sent = true;
+          markSentUrl(entry.url);
+          await recordSent();
+          await refresh();
+          cb.textContent = "Gönderildi";
+          cb.disabled = true;
+        } else if (r.preexisting) {
+          entry.preexisting = true;
+          entry.why = r.why;
+          showInviteFailure(entry, r); // önce neden, sonra "Beklemede" hâli (çerçeve/soluklaştırma temizlenir)
+          markClonePending(entry); // sayılmaz/kaydedilmez: davet zaten önceden bekliyordu
+        } else if (r.uncertain) {
+          entry.uncertain = true;
+          entry.why = r.why;
+          cb.textContent = "Doğrulanamadı";
+          cb.disabled = true;
+          cb.title = r.why;
+          entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
+          showInviteFailure(entry, r);
+        } else {
+          cb.textContent = "Tekrar dene"; // gitmedi: açık kalan pencereyi elle halledebilirsin
+          entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
+          entry.why = r.why;
+          showInviteFailure(entry, r); // iptal sonucunu helper eler: karta sahte hata yazılmaz
+        }
+      } else {
+        const url = canonicalProfileUrl(entry.url); // adres TAM profil değilse hiçbir şey yapma (ad yedeği yok)
+        if (!url) { entry.busy = false; return; }
+        const pk = pendingKey(url); // yalnız bu profilin anahtarı: başka profilin bekleyen kaydı ezilmez
+        await chrome.storage.local.set({ [pk]: { url, t: Date.now() } });
+        window.open(url, "_blank");
+        entry.busy = false;
+        sweepPending(); // süresi dolmuş eski kayıtları fırsatçı temizle
+      }
+    });
+    if (result?.busy) { // başka sekmede davet işleniyor: tıklama/gönderim olmadı, kart yeniden denenebilir kalır
       entry.busy = false;
-      sweepPending(); // süresi dolmuş eski kayıtları fırsatçı temizle
+      entry.why = INVITE_BUSY_MSG;
+      cb.title = INVITE_BUSY_MSG;
+      showInviteFailure(entry, INVITE_BUSY_MSG);
+      entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
+      if (typeof set === "function") set({ msg: INVITE_BUSY_MSG });
     }
   }, true);
 }

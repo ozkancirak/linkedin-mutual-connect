@@ -92,3 +92,16 @@ async function recordSent() {
 // Öncelik otomatik turdaki gate ile aynı: önce günlük, sonra haftalık.
 const limitMsg = (st) => (!st ? null : st.today >= st.cap ? "Günlük limite ulaşıldı" : st.week >= WEEK_CAP ? "Haftalık limite ulaşıldı" : null);
 
+// Sekmeler arası davet kilidi: iki sekmede aynı anda "limit-1" okunup limit aşılamasın diye
+// refresh + limit denetimi + gönderim + recordSent tek işlem olarak yürür (bkz. send.js run, people.js wire).
+// ifAvailable: başka sekme meşgulse beklemez, {busy:true} döner. navigator.locks yoksa doğrudan çalışılır
+// (eski davranış; kilit yokken yarış penceresi kalır). Profil sekmesi (profile.js) bu kilidi almaz:
+// ana sekme viaProfile boyunca kilidi tutar, profil sekmesindeki gönderim/sayaç ona bağlı ilerler.
+const INVITE_LOCK = "linkedin-mutual-connect:invite";
+const INVITE_BUSY_MSG = "Başka bir davet işleniyor";
+async function withInviteLock(fn) {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : null;
+  if (!locks?.request) return fn();
+  return locks.request(INVITE_LOCK, { ifAvailable: true }, async (lock) => (lock ? fn() : { ok: false, busy: true, why: INVITE_BUSY_MSG }));
+}
+

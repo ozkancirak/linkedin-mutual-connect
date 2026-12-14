@@ -292,12 +292,20 @@ async function run() {
       if (scanning) { await sleep(100); continue; } // tarama yeni kişi bulana kadar bekle
       break; // tarama bitti ve sıra boş
     }
-    const stop = await gate();
-    if (!active()) return; // gate beklerken Durdur: tıklama yok, durum zaten ayarlandı
+    // gate + gönderim + sayaç kaydı sekmeler arası tek işlem: refresh kilit içinde taze okunur,
+    // başka sekme gönderiyorsa (busy) kişi tried'a eklenmeden beklenir; kilit düşünce yeniden denetlenir.
+    let stop = null;
+    const r = await withInviteLock(async () => {
+      stop = await gate();
+      if (!active()) return "CANCELLED"; // gate beklerken Durdur: tıklama yok, durum zaten ayarlandı
+      if (stop) return "STOP";
+      tried.add(next);
+      if (next.badge) next.badge.textContent = `#${++seq} · ${next.n} ortak`; // gönderim sırası kartta görünsün
+      return tryOne(next, false);
+    });
+    if (r?.busy) { await sleep(250); continue; }
+    if (!active()) return;
     if (stop) { scanning = false; return done(stop); }
-    tried.add(next);
-    if (next.badge) next.badge.textContent = `#${++seq} · ${next.n} ortak`; // gönderim sırası kartta görünsün
-    const r = await tryOne(next, false);
     if (r === "CANCELLED") return; // Durdur: başarısız sayma, durumu ezme (gönderilmişse yukarıda onaylı sayıldı)
     if (r === "LIMIT") return stopLimit();
     if (r) {
@@ -314,19 +322,34 @@ async function run() {
     for (const f of [...failed]) {
       if (!active()) break;
       if (f[0].uncertain || f[0].preexisting) continue; // sonucu belirsiz/önceden bekleyen davet profil sekmesiyle de yeniden denenmez
-      const stop = await gate();
-      if (!active()) break; // gate beklerken Durdur: profil sekmesi açma
-      if (stop) return done(stop);
-      done({ msg: `Profil sekmesinde gönderiliyor (${failed.length} kişi kaldı)` });
-      const ok = await viaProfile(f[0], id);
-      if (ok) {
-        failed.splice(failed.indexOf(f), 1);
-        f[0].sent = true;
-        markClone(f[0]);
-        await refresh();
-        pop();
-      } else if (f[0].uncertain || f[0].preexisting) { f[1] = f[0].why || f[1]; showInviteFailure(f[0], f[1]); }
-      else { f[1] = "profil sekmesinde de gitmedi"; if (active()) showInviteFailure(f[0], f[1]); } // Durdur sonrası uydurma neden yazma
+      // gate + profil gönderimi + sayaç tazeleme kilit içinde (profil sekmesi kilidi almaz; ana sekme tutar, bkz. core.js).
+      // Başka sekme gönderiyorsa (busy) aynı kişiyle kilit düşünce yeniden denenir.
+      let result;
+      do {
+        result = await withInviteLock(async () => {
+          const stop = await gate();
+          if (!active()) return { cancelled: true }; // gate beklerken Durdur: profil sekmesi açma
+          if (stop) return { stop };
+          done({ msg: `Profil sekmesinde gönderiliyor (${failed.length} kişi kaldı)` });
+          const ok = await viaProfile(f[0], id);
+          if (ok) {
+            failed.splice(failed.indexOf(f), 1);
+            f[0].sent = true;
+            markClone(f[0]);
+            await refresh();
+            pop();
+          }
+          return { ok };
+        });
+        if (result?.busy) await sleep(250);
+      } while (result?.busy && active());
+      if (!active()) break;
+      if (result?.cancelled) break;
+      if (result?.stop) return done(result.stop);
+      if (!result.ok) {
+        if (f[0].uncertain || f[0].preexisting) { f[1] = f[0].why || f[1]; showInviteFailure(f[0], f[1]); }
+        else { f[1] = "profil sekmesinde de gitmedi"; if (active()) showInviteFailure(f[0], f[1]); } // Durdur sonrası uydurma neden yazma
+      }
       if (!active()) break; // iptal sonrası bekletme; onaylı gönderim yukarıda zaten sayıldı
       await sleep(rand(...GAP));
     }
