@@ -16,6 +16,22 @@ const mutualCount = (text) => {
   return MUTUAL_ANY.test(text) ? 1 : 0; // "Eda is a mutual connection" => 1
 };
 
+// Kişi kimliği = normalize edilmiş TAM LinkedIn profil yolu (/in/<kısa-ad>); ad asla kimlik sayılmaz.
+// Sorgu/parça/sondaki eğik çizgi yok sayılır; profil olmayan adres, yabancı konak ve /in/<kısa-ad> dışı yol reddedilir.
+const profilePath = (u) => {
+  if (typeof u !== "string" || !u) return null;
+  let url;
+  try { url = new URL(u, "https://www.linkedin.com/"); } catch { return null; }
+  if (!/(^|\.)linkedin\.com$/i.test(url.hostname)) return null;
+  const m = url.pathname.match(/^\/in\/([^/]+)\/?$/i);
+  if (!m) return null;
+  let slug;
+  try { slug = decodeURIComponent(m[1]); } catch { return null; }
+  return !slug || /[\s/]/.test(slug) ? null : "/in/" + slug.toLowerCase();
+};
+const canonicalProfileUrl = (u) => { const p = profilePath(u); return p ? "https://www.linkedin.com" + p : null; };
+const sameProfile = (a, b) => { const x = profilePath(a); return !!x && x === profilePath(b); };
+
 // Bağlan butonundan yukarı çık: tek butonlu ve "ortak" metni içeren ilk ata = kart
 function cardOf(btn) {
   for (let el = btn.parentElement; el; el = el.parentElement) {

@@ -11,7 +11,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "src", "core.js"), "utf8"
 // Sahte chrome.storage: sayaç yardımcıları gerçek depolama olmadan denenir
 const store = {};
 const chrome = { storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => Object.assign(store, o) } } };
-const { CONNECT, mutualCount, isConnect, recordSent } = vm.runInNewContext(src + "\n;({ CONNECT, mutualCount, isConnect, recordSent })", { chrome });
+const { CONNECT, mutualCount, isConnect, recordSent, profilePath, canonicalProfileUrl, sameProfile } = vm.runInNewContext(src + "\n;({ CONNECT, mutualCount, isConnect, recordSent, profilePath, canonicalProfileUrl, sameProfile })", { chrome, URL });
 
 // Bir DOM düğmesini taklit eder: etiketi (aria-label) ve görünen yazısı
 const btn = (aria, text) => ({ getAttribute: () => aria, innerText: text });
@@ -64,4 +64,37 @@ test("recordSent: yeni zamanı ekler, 7 günden eskileri atar", async () => {
   assert.equal(store.sent.length, 2);
   assert.equal(store.sent[0], now - 1000);
   assert.ok(store.sent[1] >= now);
+});
+
+test("profilePath: sorgu/parça/son eğik çizgi ve büyük/küçük harf yok sayılır, adres kanoniğe iner", () => {
+  assert.equal(profilePath("https://www.linkedin.com/in/Ali-Yilmaz/?trk=abc#top"), "/in/ali-yilmaz");
+  assert.equal(profilePath("https://linkedin.com/in/ali-yilmaz"), "/in/ali-yilmaz");
+  assert.equal(profilePath("/in/ali-yilmaz/"), "/in/ali-yilmaz");
+  assert.equal(canonicalProfileUrl("https://www.linkedin.com/in/ALI-YILMAZ/?x=1#y"), "https://www.linkedin.com/in/ali-yilmaz");
+  assert.ok(sameProfile("https://www.linkedin.com/in/ali-yilmaz?trk=1", "https://www.linkedin.com/in/Ali-Yilmaz/#x"));
+});
+
+test("profilePath: profil olmayan ve yabancı adresler reddedilir", () => {
+  for (const u of [
+    "https://www.linkedin.com/company/acme",
+    "https://www.linkedin.com/feed/",
+    "https://www.linkedin.com/in/",
+    "https://www.linkedin.com/in/ali/recent-activity/",
+    "https://www.linkedin.com/in/ali/details/",
+    "https://evil-linkedin.com/in/ali",
+    "https://www.linkedin.com.evil.com/in/ali",
+    "t:Ali Yılmaz|Mühendis",
+    "",
+    null,
+    undefined,
+  ]) assert.equal(profilePath(u), null, String(u));
+  assert.equal(canonicalProfileUrl("https://www.linkedin.com/feed/"), null);
+});
+
+test("sameProfile: örtüşen kısa adlar farklı kişidir, ad benzerliği kimlik sayılmaz", () => {
+  assert.ok(!sameProfile("https://www.linkedin.com/in/ali", "https://www.linkedin.com/in/ali-yilmaz"));
+  assert.ok(!sameProfile("https://www.linkedin.com/in/ali-yilmaz-1a2b3c", "https://www.linkedin.com/in/ali-yilmaz"));
+  assert.ok(!sameProfile("https://www.linkedin.com/in/ali-yilmaz", ""));
+  assert.ok(!sameProfile(null, "https://www.linkedin.com/in/ali-yilmaz"));
+  assert.ok(!sameProfile("https://www.linkedin.com/company/acme", "https://www.linkedin.com/company/acme"));
 });

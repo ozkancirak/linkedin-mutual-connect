@@ -119,16 +119,21 @@ async function markDone(m) {
 // Bir kişiyi profil sekmesinde gönderir: arka plan sekmeyi açar, sekmedeki eklenti Bağlantı kur + "Not olmadan gönder"i
 // yapar ve sonucu "connectResult" olarak yazar. Burada o sonuç beklenir, bitince sekme kapatılır.
 async function viaProfile(m, id) {
-  if (!/^https?:/.test(m.url || "")) return false;
+  const url = canonicalProfileUrl(m.url); // TAM profil adresi değilse sekme açılmaz (ad/konum yedeği yok)
+  if (!url) return false;
+  // Kayıt kartının (kopyanın) Bağlan düğmesinden çözülen sahip bu adresle aynı olmalı; çelişki/belirsizlikte
+  // profil sekmesi hiç açılmaz: ortak bağlantının adresi yanlışlıkla anahtarlanmışsa bile ona davet gitmez.
+  const cb = m.clone?.querySelectorAll ? [...m.clone.querySelectorAll("button")].find((x) => isConnect(x)) : null;
+  if (cb && !sameProfile(profileUrl(m.clone, cb), url)) return false;
   const t0 = Date.now();
-  await chrome.storage.local.set({ pendingConnect: { url: m.url, name: m.name, t: t0, auto: true } });
-  const res = await chrome.runtime.sendMessage({ type: "openProfile", url: m.url }).catch(() => null);
+  await chrome.storage.local.set({ pendingConnect: { url, t: t0, auto: true } });
+  const res = await chrome.runtime.sendMessage({ type: "openProfile", url }).catch(() => null);
   if (!res) { console.warn("[Otomatik Bağlan] sekme açılamadı: eklentiyi chrome://extensions sayfasında yeniden yükle"); return false; }
   let ok = false;
   for (let i = 0; i < 160 && alive(id); i++) { // en çok ~40 sn
     await sleep(250);
     const { connectResult: r } = await chrome.storage.local.get("connectResult");
-    if (r && r.url === m.url && r.t >= t0) { ok = r.ok; break; }
+    if (r && sameProfile(r.url, url) && r.t >= t0) { ok = r.ok; break; }
   }
   chrome.runtime.sendMessage({ type: "closeTab", tabId: res.tabId }).catch(() => {});
   return ok;
@@ -152,13 +157,8 @@ async function run() {
 
   // Bir kişiyi dener. "" = gitti, "LIMIT" = LinkedIn limit uyarısı verdi, başka yazı = gitmedi (sebep)
   const attempt = async (m, retry) => {
-    let b = m.src?.isConnected ? m.src : null;
-    if (b && /^https?:/.test(m.url || "")) { // saklı buton hâlâ bu kişinin kartında mı?
-      const c = cardOf(b);
-      if (!c || personKey(itemOf(c)) !== m.url) b = null;
-    }
-    b ||= btnByUrl(m.url, m.name);
-    if (!b) return "kart sayfada bulunamadı"; // kayıttan geri gelmiş, bu sayfada yüklü değil
+    const b = liveBtnFor(m); // saklı düğme ancak kartı hâlâ TAM bu kişiyi gösteriyorsa; yoksa TAM adresle taze arama
+    if (!b) return "kart sayfada bulunamadı"; // kayıttan geri gelmiş/ adresi belirsiz, bu sayfada güvenle tıklanamaz
     if (!scanning) m.clone.scrollIntoView({ block: "nearest", behavior: "smooth" }); // tarama sürerken sayfayı oynatma
     m.clone.style.boxShadow = "0 0 0 3px #057642"; // şu an gönderilen
     if (retry) b.scrollIntoView({ block: "center", behavior: "instant" }); // 2. tur: kartı görünür yapıp yavaşça dene

@@ -59,11 +59,43 @@ const saveCache = () => {
     console.log("[Otomatik Bağlan] kaydedildi:", Object.keys(cache).length, "kişi");
   }, 500);
 };
-const profileUrl = (card) => card.querySelector('a[href*="/in/"]')?.href.split("?")[0];
-// Kişi anahtarı: profil adresi; bulunamazsa kartın ilk iki satırı (ad + başlık)
-const personKey = (item) => profileUrl(item) || "t:" + item.innerText.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 2).join("|");
+const normOwnerName = (x) => (x || "").replace(/\s+/g, " ").trim().toLocaleLowerCase("tr");
+// Kart sahibi: karttaki TAM profil adresleri kanoniğe göre gruplanır (fotoğraf+ad aynı adresi tekrarlarsa tek kişi).
+// Tek farklı adres varsa sahip odur. Birden çok farklı adres varsa (ör. ortak bağlantının bağlantısı önce geliyorsa)
+// ilk bağlantı ASLA sahip sayılmaz: yalnız Bağlan düğmesinin etiketi tek bir kişinin adıyla eşleşirse o kişi seçilir;
+// eşleşme yok/çoksa null döner, kart atlanır (kimliği belirsiz karta otomatik tıklama yok).
+const profileUrl = (card, btn) => {
+  if (!card?.querySelectorAll) return null;
+  const byPath = new Map();
+  for (const a of card.querySelectorAll('a[href*="/in/"]')) {
+    const u = canonicalProfileUrl(a.href || a.getAttribute?.("href"));
+    if (!u) continue;
+    const e = byPath.get(u) || { url: u, names: new Set() };
+    byPath.set(u, e);
+    const t = normOwnerName(a.textContent || a.innerText || "");
+    if (t) e.names.add(t);
+  }
+  if (byPath.size === 1) return [...byPath.values()][0].url;
+  if (!byPath.size || !btn) return null;
+  const label = normOwnerName((btn.getAttribute?.("aria-label") || "") + " " + (btn.innerText || btn.textContent || ""));
+  if (!label) return null;
+  const groups = [...byPath.values()];
+  const full = groups.filter((g) => [...g.names].some((n) => n.length > 1 && label.includes(n)));
+  if (full.length === 1) return full[0].url;
+  if (full.length > 1) return null;
+  const first = groups.filter((g) => [...g.names].some((n) => { const f = n.split(" ")[0]; return f.length > 1 && label.includes(f); }));
+  return first.length === 1 ? first[0].url : null;
+};
+// Kişi anahtarı = TAM profil adresi (kanonik). Adres yoksa anahtar yok: ad metninden anahtar üretilmez,
+// çünkü aynı/örtüşen isimli iki kişi aynı anahtara düşüp yanlış kişiye davet gidebilir.
+const personKey = (item, btn) => profileUrl(item, btn);
 const markSentUrl = (u) => {
-  if (u) { cache[u] = { ...(cache[u] || { n: 0 }), t: Date.now(), sent: true }; saveCache(); }
+  const want = profilePath(u);
+  if (!want) return;
+  let found = false;
+  for (const k of Object.keys(cache)) if (profilePath(k) === want) { cache[k] = { ...cache[k], t: Date.now(), sent: true }; found = true; }
+  if (!found) cache["https://www.linkedin.com" + want] = { n: 0, t: Date.now(), sent: true };
+  saveCache();
 };
 
 const marks = []; // {card, item, clone, src, url, isNew}: üstteki alandaki her kişi
@@ -74,22 +106,36 @@ const onGrow = () => location.pathname.startsWith("/mynetwork/");
 const OUTLINE = ";outline:3px solid #0a66c2;outline-offset:2px;border-radius:10px";
 const firstConnect = () => [...document.querySelectorAll("button")].find((b) => isConnect(b) && !box?.contains(b));
 
-// Sayfada bu kişinin gerçek Bağlan butonunu bul (yenileme sonrası geri gelen kopya için)
-function btnByUrl(url, name) {
-  const path = (u) => { try { return decodeURIComponent(new URL(u, location.href).pathname).replace(/\/+$/, "").toLowerCase(); } catch { return ""; } };
-  const want = path(url);
-  for (const a of document.querySelectorAll('a[href*="/in/"]')) {
-    if (box?.contains(a)) continue;
-    // Aynı kişi: profil yolu aynı (sorgu parametreleri önemsiz) ya da bağlantının yazısı kişinin adı
-    const same = (want && path(a.href) === want) || (name && a.textContent.trim() && a.textContent.trim().includes(name));
-    if (!same) continue;
-    for (let e = a; e && e !== document.body; e = e.parentElement) {
-      const bs = [...e.querySelectorAll("button")].filter((b) => isConnect(b));
-      if (bs.length === 1) return bs[0];
-      if (bs.length > 1) break;
-    }
+// Sayfada bu kişinin gerçek Bağlan butonunu bul (yenileme sonrası geri gelen kopya için).
+// Aday düğme bazında denetlenir: düğmenin kartından çözülen SAHİP adresi TAM hedefle aynı olmalı.
+// Böylece ortak bağlantının bağlantısından yukarı tırmanıp sahibinin düğmesine ulaşmak (ya da tersi) imkânsızlaşır.
+// Eşleşme YALNIZ TAM profil yolundan: ad benzerliği/alt dizge, konum ya da önek asla yeterli değil.
+// Birden çok ayırt edici düğme (aynı adres iki kartta, bir kartta iki Bağlan) belirsizdir: hiçbiri tıklanmaz.
+function ownerUrlOfBtn(b) {
+  const c = cardOf(b);
+  return c ? profileUrl(itemOf(c), b) : null;
+}
+function btnByUrl(url) {
+  const want = profilePath(url);
+  if (!want) return null;
+  const hits = new Set();
+  for (const b of document.querySelectorAll("button")) {
+    if (!b.isConnected || box?.contains(b) || !isConnect(b)) continue;
+    if (sameProfile(ownerUrlOfBtn(b), want)) hits.add(b);
   }
-  return null;
+  return hits.size === 1 ? [...hits][0] : null;
+}
+
+// Saklı (tarama anındaki) düğme ancak hâlâ bağlıysa, hâlâ Bağlan ise ve kartından çözülen SAHİP
+// hâlâ TAM bu kişinin adresiyse kullanılır; DOM yeniden çizildi/geri dönüştürüldü ya da SPA başka
+// profile geçtiyse taze aramaya düşülür (orada da sahip kanıtı aynı sıkılıkla denetlenir).
+function liveBtnFor(entry) {
+  const b = entry?.src;
+  if (b?.isConnected && isConnect(b) && profilePath(entry?.url)) {
+    const c = cardOf(b);
+    if (c && sameProfile(profileUrl(itemOf(c), b), entry.url)) return b;
+  }
+  return btnByUrl(entry?.url);
 }
 
 // Kopyadaki Bağlan düğmesi: gerçek kart bu sayfadaysa AYNI sekmede onun düğmesine basar ("Davetinize not eklensin mi?"
@@ -100,7 +146,7 @@ function wire(entry) {
     e.preventDefault();
     e.stopImmediatePropagation();
     if (entry.busy) return; // çift tıklama
-    const b = entry.src?.isConnected ? entry.src : btnByUrl(entry.url, entry.name);
+    const b = liveBtnFor(entry);
     if (b) {
       entry.busy = true;
       cb.textContent = "Gönderiliyor…";
@@ -117,16 +163,24 @@ function wire(entry) {
         cb.textContent = "Tekrar dene"; // gitmedi: açık kalan pencereyi elle halledebilirsin
         entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
       }
-    } else if (/^https?:/.test(entry.url || "")) { // kart bu sayfada yüklü değil: profili yeni sekmede aç, orada davet otomatik gönderilir
-      chrome.storage.local.set({ pendingConnect: { url: entry.url, name: entry.name, t: Date.now() } });
-      window.open(entry.url, "_blank");
+    } else {
+      const url = canonicalProfileUrl(entry.url); // adres TAM profil değilse hiçbir şey yapma (ad yedeği yok)
+      if (!url) return;
+      chrome.storage.local.set({ pendingConnect: { url, t: Date.now() } });
+      window.open(url, "_blank");
     }
   }, true);
 }
 
 function addEntry(entry, n) {
   entry.n = n;
-  entry.name = (entry.clone.querySelector('a[href*="/in/"]')?.textContent || "").trim(); // profil sekmesinde kişiyi doğrulamak için
+  entry.url = canonicalProfileUrl(entry.url); // kayıttaki eski/eksik biçimler kanoniğe iner; geçersizse null (tıklama yapmaz)
+  if (!entry.url) return;
+  // Kopyanın kendi Bağlan düğmesinden çözülen sahip, adresle aynı olmalı; çelişki/belirsizlik varsa
+  // (ör. eski önbellekte ortak bağlantının adresiyle anahtarlanmış kart) kayıt hiç oluşturulmaz:
+  // ne aynı sekmede tıklama ne de profil sekmesi yedeği yanlış kişiyi hedefleyebilir.
+  const cb0 = [...entry.clone.querySelectorAll("button")].find((x) => isConnect(x));
+  if (cb0 && !sameProfile(profileUrl(entry.clone, cb0), entry.url)) return;
   // Kopyayı KENDİ kutumuza sarıyoruz: rozet, çerçeve ve soluklaştırma LinkedIn'in elemanına değil bizim kutuya bağlı olsun.
   // (LinkedIn elemanı "display:contents" gibi kutusuz olursa rozet sayfanın başka yerine yapışıyordu.)
   const inner = entry.clone;
@@ -169,8 +223,9 @@ function htmlToEl(html) {
 function restore() {
   const f = firstConnect();
   if (!f) return;
-  for (const [url, p] of Object.entries(cache)) {
-    if (!p.html || p.sent || p.n < s.min || byUrl.has(url) || Date.now() - p.t > 7 * DAY) continue;
+  for (const [rawUrl, p] of Object.entries(cache)) {
+    const url = canonicalProfileUrl(rawUrl); // eski metin anahtarları (t:Ad|Başlık) ve profil olmayanlar geri yüklenmez
+    if (!url || !p.html || p.sent || p.n < s.min || byUrl.has(url) || Date.now() - p.t > 7 * DAY) continue;
     try { ensureBox(f); } catch (e) { console.error("[Otomatik Bağlan] üst alan oluşturulamadı", e); return; }
     const clone = htmlToEl(p.html);
     if (clone) addEntry({ card: null, item: null, clone, src: null, url, isNew: false }, p.n);
@@ -202,10 +257,11 @@ function scanOnce() {
     // Profil bağlantısı (ad, fotoğraf) kartın üst kısmında, c'nin (ortak yazısı + buton) dışında kalıyor.
     // O yüzden adresi bütün karttan ara; yoksa kişi hiç kaydedilmez ve yenileyince kaybolur.
     const item = itemOf(c);
-    const url = personKey(item), old = url && cache[url];
-    if (old?.sent) { marked.add(c); continue; } // daha önce davet gönderdiğimiz kişiyi tekrar önerme
+    const url = personKey(item, b), old = url && cache[url];
     marked.add(c);
-    const prev = url && byUrl.get(url);
+    if (!url) continue; // adresi TAM çıkarılamayan kart üst alana eklenmez: kimliği belirsiz kişiye otomatik tıklama yok
+    if (old?.sent) continue; // daha önce davet gönderdiğimiz kişiyi tekrar önerme
+    const prev = byUrl.get(url);
     if (prev) { // yenileme sonrası geri yüklediğimiz kişi: kopyası zaten var, gerçek karta bağla
       Object.assign(prev, { card: c, item, src: b });
       item.style.cssText += OUTLINE;
