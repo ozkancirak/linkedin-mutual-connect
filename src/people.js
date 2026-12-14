@@ -346,6 +346,7 @@ async function scan(keep, id = ++runId) {
       // Son kart yerinden oynamadıysa zaten sayfanın dibindeyiz: uzun bekleme, kısa kontrol yap
       const moved = last ? Math.abs(last.getBoundingClientRect().top - top0) > 2 : true;
       const grew = await waitGrow(n0, h0, moved ? 3000 : 1200, id); // yeni kartlar gelir gelmez devam et, sabit bekleme yok
+      if (!alive(id)) break; // beklerken Durdur: bayat tarama kayda/duruma dokunmasın
       scanOnce();
       idle = grew ? 0 : idle + 1; // 3 kez (yaklaşık 9 sn) üst üste yeni bir şey gelmezse bitti
     }

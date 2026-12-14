@@ -7,6 +7,7 @@ root.addEventListener("click", (e) => {
   if (t.id === "go") {
     if (s.status !== "running") return s.dry ? scan() : run();
     runId++; // çalışan döngüler bir sonraki adımda kendiliğinden çıkar, durumu bir daha ezmez
+    if (profileToken) chrome.storage.local.set({ cancelledRun: profileToken }); // açık otomatik profil işi de tıklamadan önce iptali görsün (elle açılan işte run yok, etkilenmez)
     return set({ status: "idle", msg: "Durduruldu" });
   }
   if (t.dataset.mode) {

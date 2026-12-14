@@ -34,6 +34,16 @@ async function autoProfile() {
     else if (good) setTimeout(() => window.close(), 1500); // elle tıklanıp açılan sekme: izin yoksa tarayıcı kapatmaz, zararsız
   };
 
+  // Otomatik işte Durdur: ana sekme "cancelledRun"a bu işin token'ını yazar. Her tıklama öncesi yeniden okunur;
+  // elle açılan işte run olmadığı için denetlenmez (manuel eyleme karışılmaz). Yeni turun token'ı farklıdır.
+  const jobCancelled = async () => {
+    if (!p.auto || !p.run) return false;
+    const { cancelledRun } = await chrome.storage.local.get("cancelledRun");
+    return cancelledRun === p.run;
+  };
+  const cancelled = () => report(false, "Otomatik Bağlan: Durduruldu, işlem iptal edildi", { cancelled: true, why: "Durduruldu; işlem iptal edildi, davet gönderilmedi" });
+  if (await jobCancelled()) return cancelled(); // sekme yüklenirken Durdur'a basılmışsa hiç tıklama
+
   // Profilin ÜST kartındaki Bağlan. Konum tek başına yeterli değil: aday, profil başlığını (main h1) içeren
   // üst kartın içinde olmalı VE o kartta tek Bağlan adayı bulunmalı; "Bunları da görüntüleyenler" gibi başka
   // kişilerin kartları başlığı içermez, üstte bile olsalar elenir. Belirsizse (0 ya da >1) hiçbiri tıklanmaz.
@@ -79,13 +89,15 @@ async function autoProfile() {
   const aborted = () => report(false, "Otomatik Bağlan: profil değişti, işlem iptal edildi (elle dene)");
 
   let btn = null;
-  for (let i = 0; i < 100 && !btn; i++) { btn = findTop(); if (!onTarget()) return aborted(); if (!btn) await sleep(80); } // üst kart yüklensin
+  for (let i = 0; i < 100 && !btn; i++) { btn = findTop(); if (!onTarget()) return aborted(); if (await jobCancelled()) return cancelled(); if (!btn) await sleep(80); } // üst kart yüklensin
   if (!btn) { // Bağlan ana düğme değilse üst karttaki "Daha fazla" menüsünde olabilir
     if (!onTarget()) return aborted();
     const more = [...document.querySelectorAll("main button")].find((x) => topY(x) < 800 && headerOf(x) && /daha fazla|more actions|^more$/i.test((x.getAttribute("aria-label") || "") + " " + (x.innerText || "")));
     if (more) {
+      if (await jobCancelled()) return cancelled();
       more.click(); await sleep(250);
       if (!onTarget()) return aborted();
+      if (await jobCancelled()) return cancelled();
       const h = headerOf(more);
       const inHeader = h ? [...h.querySelectorAll("[role=menuitem],button,a")].filter(isProfileConnect) : [];
       btn = findTop() || (inHeader.length === 1 ? inHeader[0] : null);
@@ -103,16 +115,18 @@ async function autoProfile() {
   btn = btn.isConnected && isProfileConnect(btn) && headerOf(btn) && topY(btn) < 800 ? btn : findTop();
   if (!btn || !onTarget()) return btn ? aborted() : report(false, "Otomatik Bağlan: Bağlantı kur butonu bulunamadı (elle dene)");
   if (pendingInTop(btn)) return report(false, "Otomatik Bağlan: bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı", { preexisting: true, why: "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı" });
+  if (await jobCancelled()) return cancelled(); // son denetim: tıklama ile aynı görevde, arada bekleme yok
   btn.click();
   let confirmed = false, dialogClicked = false;
   for (let i = 0; i < 60 && !confirmed; i++) { // ~3 sn: doğrudan Beklemede ya da "not ekle" penceresi
     await sleep(50);
     if (!onTarget()) return aborted(); // beklerken profil değiştiyse ne gönder düğmesi ne "beklemede" yazısı yeni sayfadan okunur
     if (pendingInTop(btn)) { confirmed = true; break; }
+    if (await jobCancelled()) return cancelled(); // pencere onayı öncesi Durdur: gönder'e basma (davet henüz gitmedi)
     const send = noteSendBtn(); // "Davetinize not eklensin mi?" (gölge DOM dahil)
     if (send) { send.click(); dialogClicked = true; break; }
   }
-  for (let i = 0; i < 60 && dialogClicked && !confirmed; i++) { // gönderden sonra da üst kartta Beklemede beklenir; ikinci tıklama yok
+  for (let i = 0; i < 60 && dialogClicked && !confirmed; i++) { // gönderden sonra da üst kartta Beklemede beklenir; ikinci tıklama yok. İptal denetimi yok: yalnız gözlem sürer, belirsiz sonuç yeniden denenebilir olmaz
     await sleep(50);
     if (!onTarget()) return aborted();
     if (pendingInTop(btn)) confirmed = true;

@@ -5,6 +5,9 @@ const s = { min: 10, cap: 15, dry: true, today: 0, week: 0, found: 0, seen: 0, s
 // kendininki sanıp çalışmaya devam etmesin (iki döngü aynı kişiye iki kez davet gönderirdi).
 let runId = 0;
 const alive = (id) => id === runId && s.status === "running";
+// Otomatik profil işinin token'ı: Durdur, bunu storage'a "cancelledRun" olarak yazar; profil sekmesi
+// tıklamadan önce işinin token'ıyla karşılaştırır. Yeni turun token'ı farklıdır, eski iptal onu tutmaz.
+let profileToken = null;
 const host = document.createElement("div");
 host.style.cssText = "all:initial;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:296px;z-index:2147483647;pointer-events:none";
 if (!location.pathname.startsWith("/mynetwork/")) host.style.display = "none";

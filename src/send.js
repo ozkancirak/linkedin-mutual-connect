@@ -91,8 +91,12 @@ function closePopups() {
 // Tıklama, düğme/kart kaybolması, genel etiket değişimi ya da ilgisiz "pending" yazısı onay değildir:
 // onay yoksa sonuç belirsizdir (uncertain) ve çağıran taraf sayacı artırmadan/yeniden denemeden bırakır.
 // Tıklamadan önce zaten Beklemede ise (preexisting) tıklanmaz ve yeni gönderim sayılmaz.
-async function sendOne(b, wait = 2000) {
+async function sendOne(b, wait = 2000, isAlive = null) {
   if (!b) return { ok: false, why: "Bağlan düğmesi bulunamadı" };
+  // Otomatik turda Durdur: tıklama öncesi iptal. Elle tıklanan kopya düğmesi (wire) isAlive vermez, etkilenmez.
+  // Davet henüz gönderilmediyse sonuç "belirsiz" sayılmaz: yeni tur aynı kişiyi güvenle yeniden deneyebilir.
+  const cancelledResult = () => ({ ok: false, cancelled: true, why: "Durduruldu: işlem iptal edildi, davet gönderilmedi" });
+  if (isAlive && !isAlive()) return cancelledResult();
   const anchor = (() => { try { return typeof cardOf === "function" ? cardOf(b) : null; } catch { return null; } })() || b;
   const pendingHere = () => {
     if (isPendingBtn(b)) return true;
@@ -112,12 +116,13 @@ async function sendOne(b, wait = 2000) {
   for (let i = 0; i < wait / 40; i++) {
     await sleep(40);
     if (pendingHere()) return { ok: true };
+    if (isAlive && !isAlive()) return cancelledResult(); // Bağlan'a basıldı ama pencere onayı öncesi Durdur: gönder'e basma
     if (limitHit()) return limitResult();
     const send = noteSendBtn();
     if (send) { try { send.click(); } catch { return uncertainResult(true); } dialogClicked = true; break; }
   }
   if (!dialogClicked) return uncertainResult(false);
-  for (let i = 0; i < wait / 40; i++) { // gönderden sonra da TAM bu kişinin Beklemede'si beklenir; düğmeye ikinci kez basılmaz
+  for (let i = 0; i < wait / 40; i++) { // gönderden sonra da TAM bu kişinin Beklemede'si beklenir; düğmeye ikinci kez basılmaz. Durdur gelse de yalnız gözlem sürer: iptal, belirsiz sonucu yeniden denenebilir yapmaz
     await sleep(40);
     if (pendingHere()) return { ok: true };
     if (limitHit()) return limitResult();
@@ -162,19 +167,34 @@ async function viaProfile(m, id) {
   // profil sekmesi hiç açılmaz: ortak bağlantının adresi yanlışlıkla anahtarlanmışsa bile ona davet gitmez.
   const cb = m.clone?.querySelectorAll ? [...m.clone.querySelectorAll("button")].find((x) => isConnect(x)) : null;
   if (cb && !sameProfile(profileUrl(m.clone, cb), url)) return false;
+  if (!alive(id)) return false; // Durdur/gate sonrası: sekme hiç açılmaz
   const t0 = Date.now();
-  await chrome.storage.local.set({ pendingConnect: { url, t: t0, auto: true } });
+  const token = `${t0}-${id}-${Math.random().toString(36).slice(2)}`; // bu işin kimliği: Durdur cancelledRun'a bunu yazar
+  profileToken = token;
+  const clearPending = async () => { // yalnız hâlâ bizim işimizse sil: yeni turun kaydına dokunma
+    const { pendingConnect: cur } = await chrome.storage.local.get("pendingConnect");
+    if (cur?.t === t0 && cur?.run === token) await chrome.storage.local.remove("pendingConnect");
+  };
+  await chrome.storage.local.set({ pendingConnect: { url, t: t0, auto: true, run: token } });
+  if (!alive(id)) { await clearPending(); return false; } // kayıt yazılırken Durdur: sekme açma
   const res = await chrome.runtime.sendMessage({ type: "openProfile", url }).catch(() => null);
-  if (!res) { console.warn("[Otomatik Bağlan] sekme açılamadı: eklentiyi chrome://extensions sayfasında yeniden yükle"); return false; }
+  if (!res) { console.warn("[Otomatik Bağlan] sekme açılamadı: eklentiyi chrome://extensions sayfasında yeniden yükle"); await clearPending(); return false; }
+  if (!alive(id)) { // sekme açılırken Durdur: bekleme sonucunu belirsiz sayma, sekmeyi kapat
+    chrome.runtime.sendMessage({ type: "closeTab", tabId: res.tabId }).catch(() => {});
+    await clearPending();
+    return false;
+  }
   let ok = false, result = null;
   for (let i = 0; i < 160 && alive(id); i++) { // en çok ~40 sn
     await sleep(250);
     const { connectResult: r } = await chrome.storage.local.get("connectResult");
     if (r && sameProfile(r.url, url) && r.t >= t0) { result = r; ok = r.ok; break; }
   }
-  if (result?.preexisting) { m.preexisting = true; m.why = result.why || "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı"; }
+  if (result?.cancelled) { /* Durdur profil sekmesinde görüldü: davet gönderilmedi, kişi belirsiz işaretlenmez */ }
+  else if (result?.preexisting) { m.preexisting = true; m.why = result.why || "Bu kişide bekleyen davet zaten var; yeni gönderim sayılmadı"; }
   else if (result?.uncertain) { m.uncertain = true; m.why = result.why || "Davet sonucu doğrulanamadı; sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et"; }
-  else if (!result) { m.uncertain = true; m.why = "Davet sonucu doğrulanamadı (profil sonucu alınamadı); sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et"; }
+  else if (!result && alive(id)) { m.uncertain = true; m.why = "Davet sonucu doğrulanamadı (profil sonucu alınamadı); sayaç artırılmadı ve otomatik yeniden denenmedi. LinkedIn'de kontrol et"; }
+  // !result ve !alive: tur iptal edildi, sonuç alınamadan döngüden çıkıldı: belirsiz işaretleme yok (yeni tur güvenle dener)
   chrome.runtime.sendMessage({ type: "closeTab", tabId: res.tabId }).catch(() => {});
   return ok;
 }
@@ -202,7 +222,8 @@ async function run() {
     if (!scanning) m.clone.scrollIntoView({ block: "nearest", behavior: "smooth" }); // tarama sürerken sayfayı oynatma
     m.clone.style.boxShadow = "0 0 0 3px #057642"; // şu an gönderilen
     if (retry) b.scrollIntoView({ block: "center", behavior: "instant" }); // 2. tur: kartı görünür yapıp yavaşça dene
-    const r = await sendOne(b, retry ? 3500 : 2000);
+    const r = await sendOne(b, retry ? 3500 : 2000, () => alive(id));
+    if (r.cancelled) { m.clone.style.boxShadow = ""; closePopups(); return "CANCELLED"; } // Durdur: başarısız da sayılmaz; onaysız açık davet penceresi kapatılır, yeni tur yeniden deneyebilir
     if (!r.ok) {
       m.clone.style.boxShadow = "0 0 0 3px #cc1016"; // kırmızı: gitmedi/doğrulanamadı
       console.warn("[Otomatik Bağlan] gitmedi:", { kişi: m.url, sebep: r.why || "buton tepki vermedi", durum: r.preexisting ? "önceden beklemede" : r.uncertain ? "doğrulanamadı" : undefined, buton: b.outerHTML?.slice(0, 220), gizli: !isVisible(b), pasif: !!(b.disabled || b.getAttribute("aria-disabled")), denemeTuru: retry ? 2 : 1, pencere: dialogInfo() });
@@ -239,10 +260,12 @@ async function run() {
       break; // tarama bitti ve sıra boş
     }
     const stop = await gate();
+    if (!alive(id)) return; // gate beklerken Durdur: tıklama yok, durum zaten ayarlandı
     if (stop) { scanning = false; return done(stop); }
     tried.add(next);
     if (next.badge) next.badge.textContent = `#${++seq} · ${next.n} ortak`; // gönderim sırası kartta görünsün
     const r = await tryOne(next, false);
+    if (r === "CANCELLED") return; // Durdur: başarısız sayma, durumu ezme (gönderilmişse yukarıda onaylı sayıldı)
     if (r === "LIMIT") return stopLimit();
     if (r) {
       failed.push([next, r]);
@@ -259,6 +282,7 @@ async function run() {
       if (!alive(id)) break;
       if (f[0].uncertain || f[0].preexisting) continue; // sonucu belirsiz/önceden bekleyen davet profil sekmesiyle de yeniden denenmez
       const stop = await gate();
+      if (!alive(id)) break; // gate beklerken Durdur: profil sekmesi açma
       if (stop) return done(stop);
       done({ msg: `Profil sekmesinde gönderiliyor (${failed.length} kişi kaldı)` });
       const ok = await viaProfile(f[0], id);
@@ -270,6 +294,7 @@ async function run() {
         pop();
       } else if (f[0].uncertain || f[0].preexisting) f[1] = f[0].why || f[1];
       else f[1] = "profil sekmesinde de gitmedi";
+      if (!alive(id)) break; // iptal sonrası bekletme; onaylı gönderim yukarıda zaten sayıldı
       await sleep(rand(...GAP));
     }
     if (alive(id)) box.scrollIntoView({ block: "start", behavior: "instant" });
