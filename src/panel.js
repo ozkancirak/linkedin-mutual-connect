@@ -86,9 +86,12 @@ root.innerHTML = `
   .send .go{background:var(--green);border-color:var(--green)}
   .running .go,.running .go:hover{background:#fff;color:var(--blue);border-color:var(--blue)}
   .running .go:hover{background:#eaf4fe}
+  /* Klavye odağı görünür olsun; adım kutusunda taşma kırpılmasın diye halka içe doğru */
+  .pill:focus-visible,.seg button:focus-visible,.go:focus-visible{outline:2px solid #0a66c2;outline-offset:2px}
+  .step button:focus-visible,.step input:focus-visible{outline:2px solid #0a66c2;outline-offset:-2px}
 </style>
 <div class="col" id="col">
-  <div class="card" id="card">
+  <div class="card" id="card" inert aria-hidden="true">
     <div class="hero">
       <div class="ring" id="ring"><svg width="64" height="64" viewBox="0 0 64 64">
         <circle class="bg" cx="32" cy="32" r="${R}"/><circle class="fg" id="fg" cx="32" cy="32" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg>
@@ -104,7 +107,7 @@ root.innerHTML = `
     <button class="go" id="go"></button>
     <div class="ver"></div>
   </div>
-  <button class="pill" id="pill">
+  <button class="pill" id="pill" aria-expanded="false">
     <svg width="28" height="28" viewBox="0 0 28 28">
       <g class="rg" style="transform:rotate(-90deg);transform-origin:14px 14px"><circle class="bg" cx="14" cy="14" r="${r2}"/><circle class="fg" id="fg2" cx="14" cy="14" r="${r2}" stroke-dasharray="${C2}" stroke-dashoffset="${C2}"/></g>
       <path d="M14 10.5v7M10.5 14h7" stroke="#0a66c2" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
@@ -134,6 +137,10 @@ function render() {
   const pr = $("pill").getBoundingClientRect();
   if (pr.height) s.down = pr.top < $("card").offsetHeight + 16 && innerHeight - pr.bottom > pr.top;
   $("col").className = `col ${s.open ? "open" : ""} ${s.down ? "down" : ""} ${s.status} ${s.dry ? "scan" : "send"}`;
+  // Kapalı panel görünmez: içindeki düğmeler Tab ile odaklanamasın, ekran okuyucular da görmesin
+  $("card").inert = !s.open;
+  $("card").setAttribute?.("aria-hidden", String(!s.open));
+  $("pill").setAttribute?.("aria-expanded", String(!!s.open));
   for (const k of ["min", "cap"]) if (root.activeElement !== $(k)) $(k).value = s[k]; // yazarken değeri ezme
   // Tarama modunda halka "bulunan / görülen", gönderme modunda "bugün / limit"
   $("num").textContent = s.dry ? s.found : `${s.today}/${s.cap}`;

@@ -37,8 +37,10 @@ const loadPanel = () => {
   const els = {};
   const el = () => {
     const e = {
-      style: {}, children: [], textContent: "", value: "", className: "", disabled: false, title: "", dataset: {},
+      style: {}, children: [], textContent: "", value: "", className: "", disabled: false, title: "", dataset: {}, attrs: {},
       offsetHeight: 400,
+      setAttribute(k, v) { e.attrs[k] = String(v); },
+      getAttribute(k) { return k in e.attrs ? e.attrs[k] : null; },
       classList: { toggle() {} },
       getBoundingClientRect: () => ({ height: 44, top: 100, bottom: 144 }),
       prepend(...nodes) {
@@ -115,4 +117,23 @@ test("HTML içeren mesaj innerHTML'e değil düz metin olarak işlenir", () => {
   assert.equal(els.hint.children[0].nodeType, 3); // metin düğümü: ayrıştırılmış etiket değil
   assert.equal(els.hint.children[0].textContent, evil);
   assert.equal(els.hint.children[1].tagName, "BR");
+});
+
+test("kapalı kart inert + aria-hidden, hapta aria-expanded=false; açılınca tersi", () => {
+  const { set, els } = loadPanel();
+  set({ open: false });
+  assert.equal(els.card.inert, true);
+  assert.equal(els.card.getAttribute("aria-hidden"), "true");
+  assert.equal(els.pill.getAttribute("aria-expanded"), "false");
+  set({ open: true });
+  assert.equal(els.card.inert, false);
+  assert.equal(els.card.getAttribute("aria-hidden"), "false");
+  assert.equal(els.pill.getAttribute("aria-expanded"), "true");
+});
+
+test("tüm etkileşimli düğmelerde görünür :focus-visible odağı var", () => {
+  for (const sel of [".pill", ".seg button", ".step button", ".go"])
+    assert.match(source, new RegExp(sel.replace(".", "\\.") + ":focus-visible"), sel);
+  assert.match(source, /:focus-visible\{[^}]*outline:2px solid #0a66c2/);
+  assert.match(source, /:focus-visible\{[^}]*outline-offset:/);
 });
