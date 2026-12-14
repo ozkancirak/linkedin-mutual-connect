@@ -50,15 +50,15 @@ top of the screen.
 ## How it stays out of the way
 
 - It does nothing until you press the button. Scanning and sending never start by themselves.
-- It stops when LinkedIn shows an invitation-limit warning, or when 10 invites in a row fail.
+- It stops when LinkedIn shows an invitation-limit warning, or when 10 invites in a row fail. The daily and
+  weekly limits also hold across tabs and for manual Connect clicks.
 - The only permission it asks for is `storage`. It makes **no network requests of its own** and has no analytics.
   Settings, counters and a cache of the cards it found stay in `chrome.storage.local` on your machine.
 
 ## Limitations
 
-- LinkedIn changes its markup often; selectors may need updates. The unit tests only cover the pure helpers (button
-  and mutual-count detection, the invite counter). The page logic is tested neither against mock pages nor against a
-  live LinkedIn account.
+- LinkedIn changes its markup often; selectors may need updates. Unit tests cover the pure helpers and, with
+  simulated pages, the scan/send/panel/profile flows. Nothing is tested against a live LinkedIn account.
 - The interface texts are in Turkish.
 - Keep the LinkedIn tab in the foreground while it runs: Chrome slows down timers in background tabs, which can make
   scanning and sending very slow.
@@ -87,7 +87,7 @@ No dependencies, Node 18+ is enough.
 
 ```bash
 npm run check   # manifest files exist, JS syntax, versions match, minimal permissions
-npm test        # unit tests for parsing and detection
+npm test        # unit tests and simulated-page tests
 ```
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).

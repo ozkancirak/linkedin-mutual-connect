@@ -48,15 +48,15 @@ Hap istediğin yere sürüklenir, konum hatırlanır. Hap ekranın üstündeyse 
 ## Rahatsız etmeden çalışması
 
 - Sen düğmeye basmadan hiçbir şey başlamaz. Tarama ve gönderim kendiliğinden başlamaz.
-- LinkedIn davet limiti uyarısı verirse ya da üst üste 10 davet gitmezse durur.
+- LinkedIn davet limiti uyarısı verirse ya da üst üste 10 davet gitmezse durur. Günlük ve haftalık limitler sekmeler
+  arasında ve elle Bağlan tıklamalarında da geçerlidir.
 - İstediği tek izin `storage`. **Kendi başına ağ isteği yapmaz**, analitik yoktur. Ayarlar, sayaçlar ve bulduğu
   kartların önbelleği makinende `chrome.storage.local` içinde kalır.
 
 ## Sınırlamalar
 
-- LinkedIn arayüzünü sık değiştirir, seçicilerin güncellenmesi gerekebilir. Birim testleri sadece saf yardımcıları
-  kapsıyor (buton ve ortak sayısı tanıma, davet sayacı). Sayfa mantığı ne sahte sayfalarla ne de gerçek bir LinkedIn
-  hesabıyla sınanıyor.
+- LinkedIn arayüzünü sık değiştirir, seçicilerin güncellenmesi gerekebilir. Birim testleri saf yardımcıları ve
+  sahte sayfalarla tarama/gönderim/panel/profil akışlarını kapsıyor. Gerçek bir LinkedIn hesabıyla sınanmıyor.
 - Arayüz metinleri Türkçe.
 - Çalışırken LinkedIn sekmesini ön planda tut: Chrome arka plandaki sekmelerde zamanlayıcıları yavaşlatır, tarama ve
   gönderim çok yavaşlayabilir.
@@ -85,7 +85,7 @@ Bağımlılık yok, Node 18+ yeter.
 
 ```bash
 npm run check   # manifest dosyaları var mı, JS sözdizimi, sürümler tutuyor mu, asgari izin
-npm test        # ayrıştırma ve tanıma için birim testleri
+npm test        # birim ve sahte-sayfa testleri
 ```
 
 Commit'ler [Conventional Commits](https://www.conventionalcommits.org/) biçimindedir.
