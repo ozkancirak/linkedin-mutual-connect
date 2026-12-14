@@ -54,4 +54,7 @@ async function recordSent() {
   const { sent = [] } = await chrome.storage.local.get("sent");
   await chrome.storage.local.set({ sent: [...sent.filter((t) => Date.now() - t < 7 * DAY), Date.now()] });
 }
+// Sayaç durumu (s.today/s.cap/s.week) günlük ya da haftalık tavana ulaşmışsa engel mesajı; ulaşmadıysa null.
+// Öncelik otomatik turdaki gate ile aynı: önce günlük, sonra haftalık.
+const limitMsg = (st) => (!st ? null : st.today >= st.cap ? "Günlük limite ulaşıldı" : st.week >= WEEK_CAP ? "Haftalık limite ulaşıldı" : null);
 

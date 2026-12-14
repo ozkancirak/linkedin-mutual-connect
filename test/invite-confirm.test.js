@@ -10,7 +10,7 @@ const vm = require("node:vm");
 
 const load2 = (name) => fs.readFileSync(path.join(__dirname, "..", "src", name), "utf8");
 const combined = load2("core.js") + "\n" + load2("people.js") + "\n" + load2("send.js") +
-  "\n;({ sendOne, viaProfile, addEntry, marks, byUrl, setBoxGrid: (el) => { boxGrid = el; } })";
+  "\n;({ sendOne, viaProfile, addEntry, limitMsg, marks, byUrl, setBoxGrid: (el) => { boxGrid = el; } })";
 
 const matchTok = (el, tok) =>
   tok === "button" ? el.tagName === "BUTTON"
@@ -275,4 +275,151 @@ test("viaProfile: profil sonucu belirsizse bayrak işlenir, bir kez denenip bır
   assert.match(m.why, /doğrulanamadı/);
   assert.deepEqual(api._opened, [HEDEF]); // tek profil denemesi
   assert.equal(api._store.sent.length, 0); // sayaç viaProfile'dan artmaz
+});
+
+// --- Manuel gönderim limit kontrolü (wire): günlük s.cap / haftalık WEEK_CAP doluysa
+// Bağlan'a basılmaz, profil sekmesi açılmaz, sayaç artmaz; kart + panel bildirir ---
+const MID = new Date().setHours(0, 0, 0, 0);
+const todaySeed = (n) => Array.from({ length: n }, (_, i) => MID + i * 1000); // bugün
+const oldSeed = (n) => Array.from({ length: n }, (_, i) => MID - 864e5 + i * 1000); // dün: haftaya sayılır, bugüne sayılmaz
+
+const limitEnv = ({ cap = 15, seedSent = [], withDoc = true } = {}) => {
+  const doc = card({ slug: "ali-yilmaz", name: "Ali Yılmaz", aria: "Invite Ali Yılmaz to connect" });
+  const clone = card({ slug: "ali-yilmaz", name: "Ali Yılmaz", aria: "Invite Ali Yılmaz to connect" });
+  const body = new El("body").append(...(withDoc ? [doc.el] : []));
+  const document = {
+    body,
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    querySelector: () => null,
+    getElementById: () => null,
+    createElement: (tag) => new El(tag),
+  };
+  const store = { sent: [...seedSent] };
+  const opened = [];
+  const panelMsgs = [];
+  const s = { min: 1, cap, today: 0, week: 0, dry: false, status: "idle", msg: "" }; // sayaçlar bayat (0) başlar: handler refresh ile tazelemeli
+  const chrome = {
+    storage: { local: {
+      get: async (k) => (Array.isArray(k) ? Object.fromEntries(k.map((x) => [x, store[x]])) : { [k]: store[k] }),
+      set: async (o) => Object.assign(store, o),
+      remove: async (k) => { delete store[k]; },
+    } },
+    runtime: { sendMessage: async () => true },
+  };
+  const api = vm.runInNewContext(combined, {
+    document, MutationObserver: class { observe() {} }, URL, console, chrome,
+    location: { pathname: "/mynetwork/", href: "https://www.linkedin.com/mynetwork/grow/" },
+    alive: () => true, s,
+    set: (o) => { panelMsgs.push(o); Object.assign(s, o); },
+    refresh: async () => { // panel.js refresh()'in taklidi: sayaçları depodaki sent zamanlarından tazeler
+      const now = Date.now();
+      const wk = store.sent.filter((t) => now - t < 7 * 864e5);
+      s.today = wk.filter((t) => t >= MID).length;
+      s.week = wk.length;
+    },
+    getComputedStyle: (el) => ({ display: el._display || "block", visibility: "visible" }),
+    setTimeout: fastTimeout, clearTimeout, window: { open: (u) => opened.push(u) },
+  });
+  api.setBoxGrid(new El("div"));
+  const entry = { clone: clone.el, src: withDoc ? doc.b : null, url: HEDEF };
+  api.addEntry(entry, 3);
+  doc.b._onClick = () => pending(doc.b);
+  return { ...api, doc, clone, entry, s, handler: clone.b._listeners.click, _store: store, _opened: opened, _panelMsgs: panelMsgs };
+};
+const noLimitMsg = (env) => !env._panelMsgs.some((m) => /limite ulaşıldı/.test(m.msg || ""));
+
+test("limitMsg: günlük öncelikli, haftalık ikinci, altındaysa null", () => {
+  const { limitMsg } = load(inviteDialog().dialog);
+  assert.equal(limitMsg({ today: 15, cap: 15, week: 0 }), "Günlük limite ulaşıldı");
+  assert.equal(limitMsg({ today: 20, cap: 15, week: 100 }), "Günlük limite ulaşıldı"); // ikisi de dolu: günlük önce
+  assert.equal(limitMsg({ today: 0, cap: 15, week: 100 }), "Haftalık limite ulaşıldı");
+  assert.equal(limitMsg({ today: 14, cap: 15, week: 99 }), null);
+  assert.equal(limitMsg(null), null);
+});
+
+test("manuel kopya günlük limit doluyken: tıklama yok, sayaç artmaz, kart+panel bildirir, sonra yeniden denenebilir", async () => {
+  const env = limitEnv({ cap: 2, seedSent: todaySeed(2) }); // bugün=2=cap, hafta=2
+  await env.handler(evt);
+  assert.equal(env.doc.b.clicked, 0); // gerçek Bağlan'a basılmadı
+  assert.equal(env._store.sent.length, 2); // sayaç artmadı
+  assert.ok(!env.entry.sent && !env.entry.uncertain && !env.entry.preexisting); // bayrak yok: yeniden denenebilir
+  assert.equal(env.entry.busy, false);
+  assert.equal(env.s.today, 2); // bayat 0, refresh ile tazelenmiş
+  assert.match(env.entry.why, /Günlük limite ulaşıldı/);
+  assert.equal(env.clone.b.textContent, "Limit doldu");
+  assert.match(env.clone.b.title, /Günlük limite ulaşıldı/);
+  assert.ok(!env.clone.b.disabled); // düğme kilitlenmedi: limit kalkınca yeniden denenebilir
+  assert.match(env.entry.clone.style.boxShadow, /cc1016/);
+  assert.ok(env._panelMsgs.some((m) => /Günlük limite ulaşıldı/.test(m.msg || "")));
+  assert.deepEqual(env._opened, []);
+  // Limit kalkınca (sayaç boşalınca) aynı düğme gönderime devam edebilmeli
+  env._store.sent.length = 0;
+  await env.handler(evt);
+  assert.equal(env.doc.b.clicked, 1);
+  assert.equal(env.entry.sent, true);
+  assert.equal(env._store.sent.length, 1);
+});
+
+test("manuel kopya haftalık limit doluyken: tıklama yok, sayaç artmaz, kart+panel bildirir", async () => {
+  const env = limitEnv({ cap: 15, seedSent: [...oldSeed(99), ...todaySeed(1)] }); // bugün=1<cap, hafta=100=WEEK_CAP
+  await env.handler(evt);
+  assert.equal(env.doc.b.clicked, 0);
+  assert.equal(env._store.sent.length, 100);
+  assert.ok(!env.entry.sent && !env.entry.uncertain && !env.entry.preexisting);
+  assert.equal(env.entry.busy, false);
+  assert.equal(env.s.week, 100);
+  assert.match(env.entry.why, /Haftalık limite ulaşıldı/);
+  assert.equal(env.clone.b.textContent, "Limit doldu");
+  assert.match(env.clone.b.title, /Haftalık limite ulaşıldı/);
+  assert.ok(env._panelMsgs.some((m) => /Haftalık limite ulaşıldı/.test(m.msg || "")));
+  assert.deepEqual(env._opened, []);
+});
+
+test("manuel kopya iki limit de doluyken günlük mesajını verir", async () => {
+  const env = limitEnv({ cap: 1, seedSent: [...oldSeed(99), ...todaySeed(1)] }); // bugün=1=cap ve hafta=100
+  await env.handler(evt);
+  assert.equal(env.doc.b.clicked, 0);
+  assert.match(env.entry.why, /Günlük limite ulaşıldı/);
+  assert.doesNotMatch(env.entry.why, /Haftalık/);
+});
+
+test("manuel kopya günlük limit doluyken profil sekmesi de açmaz", async () => {
+  const env = limitEnv({ cap: 2, seedSent: todaySeed(2), withDoc: false }); // gerçek kart sayfada yok: yol profil sekmesi olurdu
+  await env.handler(evt);
+  assert.deepEqual(env._opened, []); // window.open çağrılmadı
+  assert.equal(env._store.pendingConnect, undefined); // pendingConnect de yazılmadı
+  assert.equal(env.doc.b.clicked, 0);
+  assert.equal(env._store.sent.length, 2);
+  assert.match(env.entry.why, /Günlük limite ulaşıldı/);
+});
+
+test("manuel kopya haftalık limit doluyken profil sekmesi de açmaz", async () => {
+  const env = limitEnv({ cap: 15, seedSent: [...oldSeed(99), ...todaySeed(1)], withDoc: false });
+  await env.handler(evt);
+  assert.deepEqual(env._opened, []);
+  assert.equal(env._store.pendingConnect, undefined);
+  assert.equal(env._store.sent.length, 100);
+  assert.match(env.entry.why, /Haftalık limite ulaşıldı/);
+});
+
+test("manuel kopya iki limitin de altındayken aynı sekmede gönderir", async () => {
+  const env = limitEnv({ cap: 15, seedSent: todaySeed(1) }); // bugün=1, hafta=1
+  await env.handler(evt);
+  assert.equal(env.doc.b.clicked, 1);
+  assert.equal(env.entry.sent, true);
+  assert.equal(env._store.sent.length, 2); // sayaç bir arttı
+  assert.equal(env.clone.b.textContent, "Gönderildi");
+  assert.ok(noLimitMsg(env));
+  assert.deepEqual(env._opened, []);
+});
+
+test("manuel kopya iki limitin de altındayken profil sekmesi açar", async () => {
+  const env = limitEnv({ cap: 15, seedSent: todaySeed(1), withDoc: false });
+  await env.handler(evt);
+  assert.deepEqual(env._opened, [HEDEF]);
+  assert.equal(env._store.pendingConnect.url, HEDEF);
+  assert.equal(env.doc.b.clicked, 0);
+  assert.equal(env._store.sent.length, 1); // sekme açılınca sayı artmaz; gönderim profil sekmesinde sayılır
+  assert.equal(env.entry.busy, false);
+  assert.ok(noLimitMsg(env));
 });

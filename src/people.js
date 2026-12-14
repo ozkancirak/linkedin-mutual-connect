@@ -146,9 +146,20 @@ function wire(entry) {
     e.preventDefault();
     e.stopImmediatePropagation();
     if (entry.busy || entry.sent || entry.uncertain || entry.preexisting) return; // çift tıklama / belirsiz ya da önceden bekleyen gönderimi tekrarlama
+    entry.busy = true; // limit denetimi (refresh) beklerken ikinci tıklama da göndermesin
+    await refresh(); // sayaçlar bayat olmasın: günlük/haftalık limit tazelenerek denetlenir
+    const msg = limitMsg(typeof s !== "undefined" ? s : null);
+    if (msg) { // limit dolu: Bağlan'a basılmaz, profil sekmesi açılmaz, sayaç artmaz; kart + panel bildirir, düğme yeniden denenebilir kalır
+      entry.busy = false;
+      entry.why = msg;
+      cb.title = msg;
+      cb.textContent = "Limit doldu";
+      entry.clone.style.boxShadow = "0 0 0 3px #cc1016";
+      if (typeof set === "function") set({ msg });
+      return;
+    }
     const b = liveBtnFor(entry);
     if (b) {
-      entry.busy = true;
       cb.textContent = "Gönderiliyor…";
       const r = await sendOne(b, 3000); // not penceresi çıkarsa notsuz gönderir
       entry.busy = false;
@@ -176,9 +187,10 @@ function wire(entry) {
       }
     } else {
       const url = canonicalProfileUrl(entry.url); // adres TAM profil değilse hiçbir şey yapma (ad yedeği yok)
-      if (!url) return;
+      if (!url) { entry.busy = false; return; }
       chrome.storage.local.set({ pendingConnect: { url, t: Date.now() } });
       window.open(url, "_blank");
+      entry.busy = false;
     }
   }, true);
 }
