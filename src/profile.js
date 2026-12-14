@@ -137,17 +137,19 @@ async function autoProfile() {
     return report(false, "Otomatik Bağlan: " + why, { uncertain: true, why });
   }
 
-  // Kaydet: sayaç ve önbellek (üstteki alandaki kart "Gönderildi" olsun)
-  const { sent = [], people = {} } = await chrome.storage.local.get(["sent", "people"]);
+  // Kaydet: önbellek (üstteki alandaki kart "Gönderildi" olsun) burada, sayaç recordSent() ile (arka plan kuyruğu).
+  // "sent"i burada doğrudan yazmak başka sekmenin sayaç yazımını eski diziyle ezerdi.
+  const { people = {} } = await chrome.storage.local.get("people");
   for (const k of Object.keys(people)) if (sameProfile(k, want)) people[k].sent = true;
-  await chrome.storage.local.set({ sent: [...sent.filter((t) => Date.now() - t < 7 * DAY), Date.now()], people });
+  await chrome.storage.local.set({ people });
+  await recordSent();
   await report(true, "Otomatik Bağlan: davet gönderildi ✓");
 }
 
-// Başka sekme (ör. profil sekmesi) davet gönderince buradaki durumu da güncelle
+// Başka sekme (ör. profil sekmesi) davet gönderince buradaki önbellek durumu da güncelle.
+// Sayaçlar (today/week) panel.js'teki onChanged dinleyicisiyle tazelenir; burada yalnız "people" bakılır.
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== "local") return;
-  if (ch.sent) refresh();
   if (!ch.people) return;
   for (const [k, v] of Object.entries(ch.people.newValue || {})) {
     if (!v.sent) continue;

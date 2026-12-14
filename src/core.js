@@ -49,8 +49,14 @@ async function counts() {
   const wk = sent.filter((t) => now - t < 7 * DAY);
   return { wk, today: wk.filter((t) => t >= mid).length };
 }
-// Gönderilen daveti sayaca ekler (7 günden eskiler atılır)
+// Gönderilen daveti sayaca ekler (7 günden eskiler atılır).
+// Yazmayı arka plan kuyruğu yapar (tek yazar): iki sekme aynı anda yazarsa read-modify-write yarışı birbirini ezerdi.
+// Arka plan yok/eskiyse (ör. testlerin sahte chrome'u) doğrudan yazmaya düşülür; eski davranış korunur.
 async function recordSent() {
+  try {
+    const r = await chrome.runtime?.sendMessage?.({ type: "recordSent" });
+    if (r?.ok) return;
+  } catch { /* arka plana ulaşılamadı: aşağıdaki doğrudan yazma */ }
   const { sent = [] } = await chrome.storage.local.get("sent");
   await chrome.storage.local.set({ sent: [...sent.filter((t) => Date.now() - t < 7 * DAY), Date.now()] });
 }

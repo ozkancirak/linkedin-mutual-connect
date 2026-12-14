@@ -161,4 +161,6 @@ async function refresh() {
   const c = await counts();
   set({ today: c.today, week: c.wk.length });
 }
+// Başka sekmede sayaç artınca bu sekmenin halkası da güncelsin: "sent" her değiştiğinde tazele.
+chrome.storage?.onChanged?.addListener?.((ch, area) => { if (area === "local" && ch.sent) refresh(); });
 
